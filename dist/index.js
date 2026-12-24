@@ -48217,7 +48217,7 @@ const create_IMPLICIT = 2;
  * The second argument is an optional initializer object, where all fields are
  * optional.
  */
-function create_create(schema, init) {
+function create(schema, init) {
     if (isMessage(init, schema)) {
         return init;
     }
@@ -48481,7 +48481,98 @@ function createZeroValue(field) {
         : field.enum.values[0].number;
 }
 
-;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/reflect/error.js
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/code.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+/**
+ * Connect represents categories of errors as codes, and each code maps to a
+ * specific HTTP status code. The codes and their semantics were chosen to
+ * match gRPC. Only the codes below are valid — there are no user-defined
+ * codes.
+ *
+ * See the specification at https://connectrpc.com/docs/protocol#error-codes
+ * for details.
+ */
+var code_Code;
+(function (Code) {
+    /**
+     * Canceled, usually by the user
+     */
+    Code[Code["Canceled"] = 1] = "Canceled";
+    /**
+     * Unknown error
+     */
+    Code[Code["Unknown"] = 2] = "Unknown";
+    /**
+     * Argument invalid regardless of system state
+     */
+    Code[Code["InvalidArgument"] = 3] = "InvalidArgument";
+    /**
+     * Operation expired, may or may not have completed.
+     */
+    Code[Code["DeadlineExceeded"] = 4] = "DeadlineExceeded";
+    /**
+     * Entity not found.
+     */
+    Code[Code["NotFound"] = 5] = "NotFound";
+    /**
+     * Entity already exists.
+     */
+    Code[Code["AlreadyExists"] = 6] = "AlreadyExists";
+    /**
+     * Operation not authorized.
+     */
+    Code[Code["PermissionDenied"] = 7] = "PermissionDenied";
+    /**
+     * Quota exhausted.
+     */
+    Code[Code["ResourceExhausted"] = 8] = "ResourceExhausted";
+    /**
+     * Argument invalid in current system state.
+     */
+    Code[Code["FailedPrecondition"] = 9] = "FailedPrecondition";
+    /**
+     * Operation aborted.
+     */
+    Code[Code["Aborted"] = 10] = "Aborted";
+    /**
+     * Out of bounds, use instead of FailedPrecondition.
+     */
+    Code[Code["OutOfRange"] = 11] = "OutOfRange";
+    /**
+     * Operation not implemented or disabled.
+     */
+    Code[Code["Unimplemented"] = 12] = "Unimplemented";
+    /**
+     * Internal error, reserved for "serious errors".
+     */
+    Code[Code["Internal"] = 13] = "Internal";
+    /**
+     * Unavailable, client should back off and retry.
+     */
+    Code[Code["Unavailable"] = 14] = "Unavailable";
+    /**
+     * Unrecoverable data loss or corruption.
+     */
+    Code[Code["DataLoss"] = 15] = "DataLoss";
+    /**
+     * Request isn't authenticated.
+     */
+    Code[Code["Unauthenticated"] = 16] = "Unauthenticated";
+})(code_Code || (code_Code = {}));
+
+;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/reflect/message.js
 // Copyright 2021-2026 Buf Technologies, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -48495,23 +48586,144 @@ function createZeroValue(field) {
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-const errorNames = [
-    "FieldValueInvalidError",
-    "FieldListRangeError",
-    "ForeignFieldError",
-];
-class error_FieldError extends Error {
-    constructor(fieldOrOneof, message, name = "FieldValueInvalidError") {
-        super(message);
-        this.name = name;
-        this.field = () => fieldOrOneof;
+
+
+
+// google.protobuf.NullValue.NULL_VALUE;
+const NULL_VALUE = 0;
+/**
+ * Return the conversions between the local representation of the field
+ * value and the message it represents.
+ *
+ * @private
+ */
+function localMessageMapper(field) {
+    // google.protobuf.Struct fields are stored as JsonObject.
+    if (usesJsonRepresentation(field)) {
+        return {
+            toMessage: (local) => wktStructToReflect(local),
+            toLocal: (message) => wktStructToLocal(message),
+        };
+    }
+    // Singular wrapper fields outside a oneof are unwrapped to the scalar value.
+    if (field.fieldKind == "message" &&
+        !field.oneof &&
+        isWrapperDesc(field.message)) {
+        const wrapperDesc = field.message;
+        const valueLocalName = wrapperDesc.fields[0].localName;
+        return {
+            toMessage: (local) => {
+                const message = create(wrapperDesc);
+                if (local !== undefined) {
+                    message[valueLocalName] = local;
+                }
+                return message;
+            },
+            toLocal: (message) => message[valueLocalName],
+        };
+    }
+    // For all other fields, the local value is the message itself.
+    const childDesc = field.message;
+    return {
+        toMessage: (local) => (local === undefined ? create(childDesc) : local),
+        toLocal: (message) => message,
+    };
+}
+/**
+ * Returns true if values of this field are stored as JsonValue instead of
+ * a message: google.protobuf.Struct is represented with JsonObject when
+ * used in a field, except when used in google.protobuf.Value.
+ */
+function usesJsonRepresentation(field) {
+    return (field.message.typeName == "google.protobuf.Struct" &&
+        field.parent.typeName != "google.protobuf.Value");
+}
+/**
+ * Convert the JsonValue representation of a google.protobuf.Struct to the
+ * message representation.
+ *
+ * @private
+ */
+function wktStructToReflect(json) {
+    const struct = {
+        $typeName: "google.protobuf.Struct",
+        fields: {},
+    };
+    if (isObject(json)) {
+        for (const k of Object.keys(json)) {
+            struct.fields[k] = wktValueToReflect(json[k]);
+        }
+    }
+    return struct;
+}
+/**
+ * Convert a google.protobuf.Struct message to its JsonValue representation.
+ *
+ * @private
+ */
+function wktStructToLocal(val) {
+    const json = {};
+    for (const k of Object.keys(val.fields)) {
+        json[k] = wktValueToLocal(val.fields[k]);
+    }
+    return json;
+}
+function wktValueToLocal(val) {
+    switch (val.kind.case) {
+        case "structValue":
+            return wktStructToLocal(val.kind.value);
+        case "listValue":
+            return val.kind.value.values.map(wktValueToLocal);
+        case "nullValue":
+        case undefined:
+            return null;
+        default:
+            return val.kind.value;
     }
 }
-function isFieldError(arg) {
-    return (arg instanceof Error &&
-        errorNames.includes(arg.name) &&
-        "field" in arg &&
-        typeof arg.field == "function");
+function wktValueToReflect(json) {
+    const value = {
+        $typeName: "google.protobuf.Value",
+        kind: { case: undefined },
+    };
+    switch (typeof json) {
+        case "number":
+            value.kind = { case: "numberValue", value: json };
+            break;
+        case "string":
+            value.kind = { case: "stringValue", value: json };
+            break;
+        case "boolean":
+            value.kind = { case: "boolValue", value: json };
+            break;
+        case "object":
+            if (json === null) {
+                value.kind = { case: "nullValue", value: NULL_VALUE };
+            }
+            else if (Array.isArray(json)) {
+                const listValue = {
+                    $typeName: "google.protobuf.ListValue",
+                    values: [],
+                };
+                if (Array.isArray(json)) {
+                    for (const e of json) {
+                        listValue.values.push(wktValueToReflect(e));
+                    }
+                }
+                value.kind = {
+                    case: "listValue",
+                    value: listValue,
+                };
+            }
+            else {
+                value.kind = {
+                    case: "structValue",
+                    value: wktStructToReflect(json),
+                };
+            }
+            break;
+    }
+    return value;
 }
 
 ;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/wire/text-encoding.js
@@ -49340,6 +49552,768 @@ function assertFloat32(arg) {
         throw new Error("invalid float32: " + arg);
 }
 
+;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/from-binary.js
+// Copyright 2021-2026 Buf Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+
+
+
+
+
+
+/**
+ * @private Only exported for getExtension()
+ */
+function makeReadContext(options) {
+    return Object.assign(Object.assign({ readUnknownFields: true, recursionLimit: 100 }, options), { depth: 0 });
+}
+/**
+ * Parse serialized binary data.
+ */
+function from_binary_fromBinary(schema, bytes, options) {
+    const message = create(schema);
+    compiledReader(schema).read(message, new binary_encoding_BinaryReader(bytes), makeReadContext(options), bytes.byteLength);
+    return message;
+}
+/**
+ * Parse from binary data, merging fields.
+ *
+ * Repeated fields are appended. Map entries are added, overwriting
+ * existing keys.
+ *
+ * If a message field is already present, it will be merged with the
+ * new data.
+ */
+function from_binary_mergeFromBinary(schema, target, bytes, options) {
+    if (target.$typeName !== schema.typeName &&
+        schema.fields.length > 0) {
+        throw new FieldError(schema.fields[0], `cannot use ${schema.fields[0]} with message ${target.$typeName}`, "ForeignFieldError");
+    }
+    compiledReader(schema).read(target, new BinaryReader(bytes), makeReadContext(options), bytes.byteLength);
+    return target;
+}
+const compiledReaders = new WeakMap();
+/**
+ * Return the compiled decoder for a message, compiling it on first use.
+ */
+function compiledReader(desc) {
+    let compiled = compiledReaders.get(desc);
+    if (compiled === undefined) {
+        compiled = compileMessage(desc);
+    }
+    return compiled;
+}
+function compileMessage(desc) {
+    const descString = String(desc);
+    const fieldReaders = new Map();
+    const compiled = {
+        read: compileMessageReader(descString, fieldReaders),
+        readGroup: compileGroupReader(descString, fieldReaders),
+    };
+    // Register before compiling fields, so that recursive message types
+    // resolve to this instance instead of compiling endlessly.
+    compiledReaders.set(desc, compiled);
+    for (const field of desc.fields) {
+        fieldReaders.set(field.number, compileFieldReader(field));
+    }
+    return compiled;
+}
+/**
+ * Create a decoder for a length-prefixed message body, dispatching wire
+ * records to the compiled field decoders by field number.
+ */
+function compileMessageReader(descString, fieldReaders) {
+    return (message, reader, ctx, length) => {
+        var _a;
+        if (++ctx.depth > ctx.recursionLimit) {
+            throw new Error(`cannot decode ${descString} from binary: maximum recursion depth of ${ctx.recursionLimit} reached`);
+        }
+        const end = reader.pos + length;
+        const unknownFields = (_a = message.$unknown) !== null && _a !== void 0 ? _a : [];
+        while (reader.pos < end) {
+            const [fieldNo, wireType] = reader.tag();
+            const fieldReader = fieldReaders.get(fieldNo);
+            if (fieldReader === undefined) {
+                // Use remaining recursion budget for skipping nested groups
+                const data = reader.skip(wireType, fieldNo, ctx.recursionLimit - ctx.depth);
+                if (ctx.readUnknownFields) {
+                    unknownFields.push({ no: fieldNo, wireType, data });
+                }
+                continue;
+            }
+            fieldReader(message, reader, ctx, wireType);
+        }
+        if (unknownFields.length > 0) {
+            message.$unknown = unknownFields;
+        }
+        ctx.depth--;
+    };
+}
+/**
+ * Create a decoder for a message with the delimited encoding (group),
+ * reading until the EndGroup tag, like compileMessageReader.
+ */
+function compileGroupReader(descString, fieldReaders) {
+    return (message, reader, ctx, fieldNo) => {
+        var _a;
+        if (++ctx.depth > ctx.recursionLimit) {
+            throw new Error(`cannot decode ${descString} from binary: maximum recursion depth of ${ctx.recursionLimit} reached`);
+        }
+        let recordFieldNo;
+        let wireType;
+        const unknownFields = (_a = message.$unknown) !== null && _a !== void 0 ? _a : [];
+        while (reader.pos < reader.len) {
+            [recordFieldNo, wireType] = reader.tag();
+            if (wireType == WireType.EndGroup) {
+                break;
+            }
+            const fieldReader = fieldReaders.get(recordFieldNo);
+            if (fieldReader === undefined) {
+                // Use remaining recursion budget for skipping nested groups
+                const data = reader.skip(wireType, recordFieldNo, ctx.recursionLimit - ctx.depth);
+                if (ctx.readUnknownFields) {
+                    unknownFields.push({ no: recordFieldNo, wireType, data });
+                }
+                continue;
+            }
+            fieldReader(message, reader, ctx, wireType);
+        }
+        if (wireType != WireType.EndGroup || recordFieldNo !== fieldNo) {
+            throw new Error("invalid end group tag");
+        }
+        if (unknownFields.length > 0) {
+            message.$unknown = unknownFields;
+        }
+        ctx.depth--;
+    };
+}
+/**
+ * @private Only exported for getExtension()
+ */
+function readField(message, reader, field, wireType, ctx) {
+    compileFieldReader(field)(message[unsafeLocal], reader, ctx, wireType);
+}
+function compileFieldReader(field) {
+    switch (field.fieldKind) {
+        case "scalar":
+            return compileScalarFieldReader(field);
+        case "enum":
+            return compileEnumFieldReader(field);
+        case "message":
+            return compileMessageFieldReader(field);
+        case "list":
+            return compileListFieldReader(field);
+        case "map":
+            return compileMapFieldReader(field);
+    }
+}
+function compileScalarFieldReader(field) {
+    const readScalar = compileScalarReader(field.scalar, field.utf8Validation, field.longAsString);
+    const localName = field.localName;
+    if (field.oneof) {
+        const oneofLocalName = field.oneof.localName;
+        return (message, reader) => {
+            message[oneofLocalName] = {
+                case: localName,
+                value: readScalar(reader),
+            };
+        };
+    }
+    return (message, reader) => {
+        message[localName] = readScalar(reader);
+    };
+}
+function compileEnumFieldReader(field) {
+    var _a;
+    const localName = field.localName;
+    const oneofLocalName = (_a = field.oneof) === null || _a === void 0 ? void 0 : _a.localName;
+    if (field.enum.open) {
+        if (oneofLocalName !== undefined) {
+            return (message, reader) => {
+                message[oneofLocalName] = { case: localName, value: reader.int32() };
+            };
+        }
+        return (message, reader) => {
+            message[localName] = reader.int32();
+        };
+    }
+    // Closed enums: unknown values are stored as unknown fields.
+    const values = field.enum.values;
+    const fieldNo = field.number;
+    return (message, reader, ctx, wireType) => {
+        var _a;
+        const val = reader.int32();
+        if (values.some((v) => v.number === val)) {
+            if (oneofLocalName !== undefined) {
+                message[oneofLocalName] = { case: localName, value: val };
+            }
+            else {
+                message[localName] = val;
+            }
+        }
+        else if (ctx.readUnknownFields) {
+            const bytes = [];
+            varint32write(val, bytes);
+            const unknownFields = (_a = message.$unknown) !== null && _a !== void 0 ? _a : [];
+            unknownFields.push({
+                no: fieldNo,
+                wireType,
+                data: new Uint8Array(bytes),
+            });
+            message.$unknown = unknownFields;
+        }
+    };
+}
+function compileMessageFieldReader(field) {
+    const localName = field.localName;
+    const { toMessage, toLocal } = localMessageMapper(field);
+    const readChild = compileChildReader(field);
+    if (field.oneof) {
+        const oneofLocalName = field.oneof.localName;
+        return (message, reader, ctx) => {
+            const oneof = message[oneofLocalName];
+            const child = toMessage(oneof.case === localName ? oneof.value : undefined);
+            readChild(child, reader, ctx);
+            message[oneofLocalName] = { case: localName, value: toLocal(child) };
+        };
+    }
+    return (message, reader, ctx) => {
+        const child = toMessage(message[localName]);
+        readChild(child, reader, ctx);
+        message[localName] = toLocal(child);
+    };
+}
+/**
+ * Compile a decoder for the wire format of a message field, honoring the
+ * delimited encoding of the field.
+ */
+function compileChildReader(field) {
+    const compiledChild = compiledReader(field.message);
+    if (field.delimitedEncoding) {
+        const fieldNo = field.number;
+        return (child, reader, ctx) => compiledChild.readGroup(child, reader, ctx, fieldNo);
+    }
+    return (child, reader, ctx) => compiledChild.read(child, reader, ctx, reader.uint32());
+}
+function compileListFieldReader(field) {
+    const localName = field.localName;
+    if (field.listKind == "message") {
+        const { toMessage, toLocal } = localMessageMapper(field);
+        const readChild = compileChildReader(field);
+        return (message, reader, ctx) => {
+            const child = toMessage(undefined);
+            readChild(child, reader, ctx);
+            message[localName].push(toLocal(child));
+        };
+    }
+    const scalarType = field.listKind == "enum" ? descriptors_ScalarType.INT32 : field.scalar;
+    const longAsString = field.listKind == "scalar" ? field.longAsString : false;
+    const readScalar = compileScalarReader(scalarType, field.utf8Validation, longAsString);
+    const packedPossible = scalarType != descriptors_ScalarType.STRING && scalarType != descriptors_ScalarType.BYTES;
+    return (message, reader, ctx, wireType) => {
+        const items = message[localName];
+        if (wireType == WireType.LengthDelimited && packedPossible) {
+            const end = reader.uint32() + reader.pos;
+            while (reader.pos < end) {
+                items.push(readScalar(reader));
+            }
+        }
+        else {
+            items.push(readScalar(reader));
+        }
+    };
+}
+function compileMapFieldReader(field) {
+    const localName = field.localName;
+    const readKey = compileScalarReader(field.mapKey, field.utf8Validation, false);
+    const keyZero = scalarZeroValue(field.mapKey, false);
+    let readValue;
+    let valueDefault;
+    switch (field.mapKind) {
+        case "scalar": {
+            const scalar = field.scalar;
+            const readScalar = compileScalarReader(scalar, field.utf8Validation, false);
+            readValue = (reader) => readScalar(reader);
+            // Bytes zero values are created per entry, so that entries do not share
+            // one instance.
+            if (scalar == descriptors_ScalarType.BYTES) {
+                valueDefault = () => new Uint8Array(0);
+            }
+            else {
+                const zero = scalarZeroValue(scalar, false);
+                valueDefault = () => zero;
+            }
+            break;
+        }
+        case "enum": {
+            const zero = field.enum.values[0].number;
+            readValue = (reader) => reader.int32();
+            valueDefault = () => zero;
+            break;
+        }
+        case "message": {
+            const { toMessage, toLocal } = localMessageMapper(field);
+            const readChild = compiledReader(field.message).read;
+            readValue = (reader, ctx) => {
+                const child = toMessage(undefined);
+                readChild(child, reader, ctx, reader.uint32());
+                return toLocal(child);
+            };
+            valueDefault = () => toLocal(toMessage(undefined));
+            break;
+        }
+    }
+    return (message, reader, ctx) => {
+        const record = message[localName];
+        let key;
+        let val;
+        // Read the length of the map entry, which is a varint.
+        const len = reader.uint32();
+        // Calculate end AFTER advancing reader.pos (above), so that reader.pos is
+        // at the start of the map entry.
+        const end = reader.pos + len;
+        while (reader.pos < end) {
+            // Map entries have the key in field 1, and the value in field 2.
+            const [fieldNo] = reader.tag();
+            switch (fieldNo) {
+                case 1:
+                    key = readKey(reader);
+                    break;
+                case 2:
+                    val = readValue(reader, ctx);
+                    break;
+            }
+        }
+        if (key === undefined) {
+            key = keyZero;
+        }
+        if (val === undefined) {
+            val = valueDefault();
+        }
+        // Object property keys are always strings or symbols. Assigning with a
+        // boolean, number, or bigint key implicitly converts it to a string.
+        record[key] = val;
+    };
+}
+/**
+ * Returns a reader for a scalar value. For 64-bit integers, BinaryReader
+ * already returns the local representation (bigint or string), so, unlike in
+ * the reflection layer, no validation is needed here.
+ */
+function compileScalarReader(type, utf8Validation, longAsString) {
+    switch (type) {
+        case descriptors_ScalarType.STRING:
+            return (reader) => reader.string(utf8Validation);
+        case descriptors_ScalarType.BOOL:
+            return (reader) => reader.bool();
+        case descriptors_ScalarType.DOUBLE:
+            return (reader) => reader.double();
+        case descriptors_ScalarType.FLOAT:
+            return (reader) => reader.float();
+        case descriptors_ScalarType.INT32:
+            return (reader) => reader.int32();
+        case descriptors_ScalarType.INT64:
+            if (longAsString) {
+                return (reader) => String(reader.int64());
+            }
+            return (reader) => reader.int64();
+        case descriptors_ScalarType.UINT64:
+            if (longAsString) {
+                return (reader) => String(reader.uint64());
+            }
+            return (reader) => reader.uint64();
+        case descriptors_ScalarType.FIXED64:
+            if (longAsString) {
+                return (reader) => String(reader.fixed64());
+            }
+            return (reader) => reader.fixed64();
+        case descriptors_ScalarType.BYTES:
+            return (reader) => reader.bytes();
+        case descriptors_ScalarType.FIXED32:
+            return (reader) => reader.fixed32();
+        case descriptors_ScalarType.SFIXED32:
+            return (reader) => reader.sfixed32();
+        case descriptors_ScalarType.SFIXED64:
+            if (longAsString) {
+                return (reader) => String(reader.sfixed64());
+            }
+            return (reader) => reader.sfixed64();
+        case descriptors_ScalarType.SINT64:
+            if (longAsString) {
+                return (reader) => String(reader.sint64());
+            }
+            return (reader) => reader.sint64();
+        case descriptors_ScalarType.UINT32:
+            return (reader) => reader.uint32();
+        case descriptors_ScalarType.SINT32:
+            return (reader) => reader.sint32();
+    }
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect/code-string.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+/**
+ * codeToString returns the string representation of a Code.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function codeToString(value) {
+    const name = code_Code[value];
+    if (typeof name != "string") {
+        return value.toString();
+    }
+    return (name[0].toLowerCase() +
+        name.substring(1).replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()));
+}
+let stringToCode;
+/**
+ * codeFromString parses the string representation of a Code in snake_case.
+ * For example, the string "permission_denied" parses into Code.PermissionDenied.
+ *
+ * If the given string cannot be parsed, the function returns undefined.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function codeFromString(value) {
+    if (!stringToCode) {
+        stringToCode = new Map();
+        for (const value of Object.values(code_Code)) {
+            if (typeof value == "string") {
+                continue;
+            }
+            stringToCode.set(codeToString(value), value);
+        }
+    }
+    return stringToCode.get(value);
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/connect-error.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+
+/**
+ * ConnectError captures four pieces of information: a Code, an error
+ * message, an optional cause of the error, and an optional collection of
+ * arbitrary Protobuf messages called  "details".
+ *
+ * Because developer tools typically show just the error message, we prefix
+ * it with the status code, so that the most important information is always
+ * visible immediately.
+ *
+ * Error details are wrapped with google.protobuf.Any on the wire, so that
+ * a server or middleware can attach arbitrary data to an error. Use the
+ * method findDetails() to retrieve the details.
+ */
+class connect_error_ConnectError extends Error {
+    /**
+     * Create a new ConnectError.
+     * If no code is provided, code "unknown" is used.
+     * Outgoing details are only relevant for the server side - a service may
+     * raise an error with details, and it is up to the protocol implementation
+     * to encode and send the details along with the error.
+     */
+    constructor(message, code = code_Code.Unknown, metadata, outgoingDetails, cause) {
+        super(createMessage(message, code));
+        this.name = "ConnectError";
+        /**
+         * @private Internal field, indicates whether this error was parsed from the
+         * wire by a Connect client, as opposed to being created by application code.
+         *
+         * Do not set this field in application code.
+         */
+        this.isWireError = false;
+        // see https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-2.html#example
+        Object.setPrototypeOf(this, new.target.prototype);
+        this.rawMessage = message;
+        this.code = code;
+        this.metadata = new Headers(metadata !== null && metadata !== void 0 ? metadata : {});
+        this.details = outgoingDetails !== null && outgoingDetails !== void 0 ? outgoingDetails : [];
+        this.cause = cause;
+    }
+    /**
+     * Convert any value - typically a caught error into a ConnectError,
+     * following these rules:
+     * - If the value is already a ConnectError, return it as is.
+     * - If the value is an AbortError or TimeoutError from the fetch API, return
+     *   the message of the error with code Canceled.
+     * - For other Errors, return the error message with code Unknown by default.
+     * - For other values, return the values String representation as a message,
+     *   with the code Unknown by default.
+     * The original value will be used for the "cause" property for the new
+     * ConnectError.
+     */
+    static from(reason, code = code_Code.Unknown) {
+        if (reason instanceof connect_error_ConnectError) {
+            return reason;
+        }
+        if (reason instanceof Error) {
+            if (reason.name == "AbortError" || reason.name == "TimeoutError") {
+                // Fetch requests can only be canceled with an AbortController,
+                // or with AbortSignal.timeout().
+                return new connect_error_ConnectError(reason.message, code_Code.Canceled);
+            }
+            return new connect_error_ConnectError(reason.message, code, undefined, undefined, reason);
+        }
+        return new connect_error_ConnectError(String(reason), code, undefined, undefined, reason);
+    }
+    static [Symbol.hasInstance](v) {
+        if (!(v instanceof Error)) {
+            return false;
+        }
+        if (Object.getPrototypeOf(v) === connect_error_ConnectError.prototype) {
+            return true;
+        }
+        return (v.name === "ConnectError" &&
+            "code" in v &&
+            typeof v.code === "number" &&
+            "metadata" in v &&
+            "details" in v &&
+            Array.isArray(v.details) &&
+            "rawMessage" in v &&
+            typeof v.rawMessage == "string" &&
+            "cause" in v);
+    }
+    findDetails(typeOrRegistry) {
+        const registry = typeOrRegistry.kind === "message"
+            ? {
+                getMessage: (typeName) => typeName === typeOrRegistry.typeName ? typeOrRegistry : undefined,
+            }
+            : typeOrRegistry;
+        const details = [];
+        for (const data of this.details) {
+            if ("desc" in data) {
+                if (registry.getMessage(data.desc.typeName)) {
+                    details.push(create(data.desc, data.value));
+                }
+                continue;
+            }
+            const desc = registry.getMessage(data.type);
+            if (desc) {
+                try {
+                    details.push(from_binary_fromBinary(desc, data.value));
+                }
+                catch (_) {
+                    // We silently give up if we are unable to parse the detail, because
+                    // that appears to be the least worst behavior.
+                    // It is very unlikely that a user surrounds a catch body handling the
+                    // error with another try-catch statement, and we do not want to
+                    // recommend doing so.
+                }
+            }
+        }
+        return details;
+    }
+}
+/**
+ * Create an error message, prefixing the given code.
+ */
+function createMessage(message, code) {
+    return message.length
+        ? `[${codeToString(code)}] ${message}`
+        : `[${codeToString(code)}]`;
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol/signals.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+/**
+ * Create an AbortController that is automatically aborted if one of the given
+ * signals is aborted.
+ *
+ * For convenience, the linked AbortSignals can be undefined.
+ *
+ * If the controller or any of the signals is aborted, all event listeners are
+ * removed.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function createLinkedAbortController(...signals) {
+    const controller = new AbortController();
+    const sa = signals.filter((s) => s !== undefined).concat(controller.signal);
+    for (const signal of sa) {
+        if (signal.aborted) {
+            onAbort.apply(signal);
+            break;
+        }
+        signal.addEventListener("abort", onAbort);
+    }
+    function onAbort() {
+        if (!controller.signal.aborted) {
+            controller.abort(getAbortSignalReason(this));
+        }
+        for (const signal of sa) {
+            signal.removeEventListener("abort", onAbort);
+        }
+    }
+    return controller;
+}
+/**
+ * Selects the timeout of a call, where zero or less means no timeout.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function resolveTimeoutMs(timeoutMs, defaultTimeoutMs) {
+    if (timeoutMs === undefined) {
+        return defaultTimeoutMs;
+    }
+    return timeoutMs <= 0 ? undefined : timeoutMs;
+}
+/**
+ * Create a deadline signal. The returned object contains an AbortSignal, but
+ * also a cleanup function to stop the timer, which must be called once the
+ * calling code is no longer interested in the signal.
+ *
+ * Ideally, we would simply use AbortSignal.timeout(), but it is not widely
+ * available yet.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function createDeadlineSignal(timeoutMs) {
+    const controller = new AbortController();
+    const listener = () => {
+        controller.abort(new connect_error_ConnectError("the operation timed out", code_Code.DeadlineExceeded));
+    };
+    // Largest delay setTimeout accepts; larger values fire immediately.
+    const maxTimerMs = 0x7fffffff;
+    let timeoutId;
+    if (timeoutMs !== undefined && timeoutMs <= maxTimerMs) {
+        if (timeoutMs <= 0) {
+            listener();
+        }
+        else {
+            timeoutId = setTimeout(listener, timeoutMs);
+        }
+    }
+    return {
+        signal: controller.signal,
+        cleanup: () => clearTimeout(timeoutId),
+    };
+}
+/**
+ * Returns the reason why an AbortSignal was aborted. Returns undefined if the
+ * signal has not been aborted.
+ *
+ * The property AbortSignal.reason is not widely available. This function
+ * returns an AbortError if the signal is aborted, but reason is undefined.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function getAbortSignalReason(signal) {
+    if (!signal.aborted) {
+        return undefined;
+    }
+    if (signal.reason !== undefined) {
+        return signal.reason;
+    }
+    // AbortSignal.reason is available in Node.js v16, v18, and later,
+    // and in all browsers since early 2022.
+    const e = new Error("This operation was aborted");
+    e.name = "AbortError";
+    return e;
+}
+/**
+ * Settles like the promise, or with onAbort's result if the signal aborts first.
+ */
+function raceSignal(promise, signal, onAbort) {
+    return new Promise((resolve, reject) => {
+        const listener = () => resolve(onAbort());
+        if (signal.aborted) {
+            listener();
+        }
+        else {
+            signal.addEventListener("abort", listener);
+        }
+        promise
+            .finally(() => signal.removeEventListener("abort", listener))
+            .then(resolve, reject);
+    });
+}
+
+;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/reflect/error.js
+// Copyright 2021-2026 Buf Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+const errorNames = [
+    "FieldValueInvalidError",
+    "FieldListRangeError",
+    "ForeignFieldError",
+];
+class error_FieldError extends Error {
+    constructor(fieldOrOneof, message, name = "FieldValueInvalidError") {
+        super(message);
+        this.name = name;
+        this.field = () => fieldOrOneof;
+    }
+}
+function isFieldError(arg) {
+    return (arg instanceof Error &&
+        errorNames.includes(arg.name) &&
+        "field" in arg &&
+        typeof arg.field == "function");
+}
+
 ;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/reflect/reflect-check.js
 // Copyright 2021-2026 Buf Technologies, Inc.
 //
@@ -49735,160 +50709,6 @@ const reservedObjectProperties = new Set([
  */
 function safeObjectProperty(name) {
     return reservedObjectProperties.has(name) ? name + "$" : name;
-}
-
-;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/reflect/message.js
-// Copyright 2021-2026 Buf Technologies, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-
-
-// google.protobuf.NullValue.NULL_VALUE;
-const NULL_VALUE = 0;
-/**
- * Return the conversions between the local representation of the field
- * value and the message it represents.
- *
- * @private
- */
-function localMessageMapper(field) {
-    // google.protobuf.Struct fields are stored as JsonObject.
-    if (usesJsonRepresentation(field)) {
-        return {
-            toMessage: (local) => wktStructToReflect(local),
-            toLocal: (message) => wktStructToLocal(message),
-        };
-    }
-    // Singular wrapper fields outside a oneof are unwrapped to the scalar value.
-    if (field.fieldKind == "message" &&
-        !field.oneof &&
-        isWrapperDesc(field.message)) {
-        const wrapperDesc = field.message;
-        const valueLocalName = wrapperDesc.fields[0].localName;
-        return {
-            toMessage: (local) => {
-                const message = create_create(wrapperDesc);
-                if (local !== undefined) {
-                    message[valueLocalName] = local;
-                }
-                return message;
-            },
-            toLocal: (message) => message[valueLocalName],
-        };
-    }
-    // For all other fields, the local value is the message itself.
-    const childDesc = field.message;
-    return {
-        toMessage: (local) => (local === undefined ? create_create(childDesc) : local),
-        toLocal: (message) => message,
-    };
-}
-/**
- * Returns true if values of this field are stored as JsonValue instead of
- * a message: google.protobuf.Struct is represented with JsonObject when
- * used in a field, except when used in google.protobuf.Value.
- */
-function usesJsonRepresentation(field) {
-    return (field.message.typeName == "google.protobuf.Struct" &&
-        field.parent.typeName != "google.protobuf.Value");
-}
-/**
- * Convert the JsonValue representation of a google.protobuf.Struct to the
- * message representation.
- *
- * @private
- */
-function wktStructToReflect(json) {
-    const struct = {
-        $typeName: "google.protobuf.Struct",
-        fields: {},
-    };
-    if (isObject(json)) {
-        for (const k of Object.keys(json)) {
-            struct.fields[k] = wktValueToReflect(json[k]);
-        }
-    }
-    return struct;
-}
-/**
- * Convert a google.protobuf.Struct message to its JsonValue representation.
- *
- * @private
- */
-function wktStructToLocal(val) {
-    const json = {};
-    for (const k of Object.keys(val.fields)) {
-        json[k] = wktValueToLocal(val.fields[k]);
-    }
-    return json;
-}
-function wktValueToLocal(val) {
-    switch (val.kind.case) {
-        case "structValue":
-            return wktStructToLocal(val.kind.value);
-        case "listValue":
-            return val.kind.value.values.map(wktValueToLocal);
-        case "nullValue":
-        case undefined:
-            return null;
-        default:
-            return val.kind.value;
-    }
-}
-function wktValueToReflect(json) {
-    const value = {
-        $typeName: "google.protobuf.Value",
-        kind: { case: undefined },
-    };
-    switch (typeof json) {
-        case "number":
-            value.kind = { case: "numberValue", value: json };
-            break;
-        case "string":
-            value.kind = { case: "stringValue", value: json };
-            break;
-        case "boolean":
-            value.kind = { case: "boolValue", value: json };
-            break;
-        case "object":
-            if (json === null) {
-                value.kind = { case: "nullValue", value: NULL_VALUE };
-            }
-            else if (Array.isArray(json)) {
-                const listValue = {
-                    $typeName: "google.protobuf.ListValue",
-                    values: [],
-                };
-                if (Array.isArray(json)) {
-                    for (const e of json) {
-                        listValue.values.push(wktValueToReflect(e));
-                    }
-                }
-                value.kind = {
-                    case: "listValue",
-                    value: listValue,
-                };
-            }
-            else {
-                value.kind = {
-                    case: "structValue",
-                    value: wktStructToReflect(json),
-                };
-            }
-            break;
-    }
-    return value;
 }
 
 ;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/wire/base64-encoding.js
@@ -52375,417 +53195,6 @@ var SymbolVisibility;
  */
 const SymbolVisibilitySchema = /*@__PURE__*/ (/* unused pure expression or super */ null && (enumDesc(file_google_protobuf_descriptor, 1)));
 
-;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/from-binary.js
-// Copyright 2021-2026 Buf Technologies, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-
-
-
-
-
-
-
-/**
- * @private Only exported for getExtension()
- */
-function makeReadContext(options) {
-    return Object.assign(Object.assign({ readUnknownFields: true, recursionLimit: 100 }, options), { depth: 0 });
-}
-/**
- * Parse serialized binary data.
- */
-function from_binary_fromBinary(schema, bytes, options) {
-    const message = create_create(schema);
-    compiledReader(schema).read(message, new binary_encoding_BinaryReader(bytes), makeReadContext(options), bytes.byteLength);
-    return message;
-}
-/**
- * Parse from binary data, merging fields.
- *
- * Repeated fields are appended. Map entries are added, overwriting
- * existing keys.
- *
- * If a message field is already present, it will be merged with the
- * new data.
- */
-function from_binary_mergeFromBinary(schema, target, bytes, options) {
-    if (target.$typeName !== schema.typeName &&
-        schema.fields.length > 0) {
-        throw new FieldError(schema.fields[0], `cannot use ${schema.fields[0]} with message ${target.$typeName}`, "ForeignFieldError");
-    }
-    compiledReader(schema).read(target, new BinaryReader(bytes), makeReadContext(options), bytes.byteLength);
-    return target;
-}
-const compiledReaders = new WeakMap();
-/**
- * Return the compiled decoder for a message, compiling it on first use.
- */
-function compiledReader(desc) {
-    let compiled = compiledReaders.get(desc);
-    if (compiled === undefined) {
-        compiled = compileMessage(desc);
-    }
-    return compiled;
-}
-function compileMessage(desc) {
-    const descString = String(desc);
-    const fieldReaders = new Map();
-    const compiled = {
-        read: compileMessageReader(descString, fieldReaders),
-        readGroup: compileGroupReader(descString, fieldReaders),
-    };
-    // Register before compiling fields, so that recursive message types
-    // resolve to this instance instead of compiling endlessly.
-    compiledReaders.set(desc, compiled);
-    for (const field of desc.fields) {
-        fieldReaders.set(field.number, compileFieldReader(field));
-    }
-    return compiled;
-}
-/**
- * Create a decoder for a length-prefixed message body, dispatching wire
- * records to the compiled field decoders by field number.
- */
-function compileMessageReader(descString, fieldReaders) {
-    return (message, reader, ctx, length) => {
-        var _a;
-        if (++ctx.depth > ctx.recursionLimit) {
-            throw new Error(`cannot decode ${descString} from binary: maximum recursion depth of ${ctx.recursionLimit} reached`);
-        }
-        const end = reader.pos + length;
-        const unknownFields = (_a = message.$unknown) !== null && _a !== void 0 ? _a : [];
-        while (reader.pos < end) {
-            const [fieldNo, wireType] = reader.tag();
-            const fieldReader = fieldReaders.get(fieldNo);
-            if (fieldReader === undefined) {
-                // Use remaining recursion budget for skipping nested groups
-                const data = reader.skip(wireType, fieldNo, ctx.recursionLimit - ctx.depth);
-                if (ctx.readUnknownFields) {
-                    unknownFields.push({ no: fieldNo, wireType, data });
-                }
-                continue;
-            }
-            fieldReader(message, reader, ctx, wireType);
-        }
-        if (unknownFields.length > 0) {
-            message.$unknown = unknownFields;
-        }
-        ctx.depth--;
-    };
-}
-/**
- * Create a decoder for a message with the delimited encoding (group),
- * reading until the EndGroup tag, like compileMessageReader.
- */
-function compileGroupReader(descString, fieldReaders) {
-    return (message, reader, ctx, fieldNo) => {
-        var _a;
-        if (++ctx.depth > ctx.recursionLimit) {
-            throw new Error(`cannot decode ${descString} from binary: maximum recursion depth of ${ctx.recursionLimit} reached`);
-        }
-        let recordFieldNo;
-        let wireType;
-        const unknownFields = (_a = message.$unknown) !== null && _a !== void 0 ? _a : [];
-        while (reader.pos < reader.len) {
-            [recordFieldNo, wireType] = reader.tag();
-            if (wireType == WireType.EndGroup) {
-                break;
-            }
-            const fieldReader = fieldReaders.get(recordFieldNo);
-            if (fieldReader === undefined) {
-                // Use remaining recursion budget for skipping nested groups
-                const data = reader.skip(wireType, recordFieldNo, ctx.recursionLimit - ctx.depth);
-                if (ctx.readUnknownFields) {
-                    unknownFields.push({ no: recordFieldNo, wireType, data });
-                }
-                continue;
-            }
-            fieldReader(message, reader, ctx, wireType);
-        }
-        if (wireType != WireType.EndGroup || recordFieldNo !== fieldNo) {
-            throw new Error("invalid end group tag");
-        }
-        if (unknownFields.length > 0) {
-            message.$unknown = unknownFields;
-        }
-        ctx.depth--;
-    };
-}
-/**
- * @private Only exported for getExtension()
- */
-function readField(message, reader, field, wireType, ctx) {
-    compileFieldReader(field)(message[unsafeLocal], reader, ctx, wireType);
-}
-function compileFieldReader(field) {
-    switch (field.fieldKind) {
-        case "scalar":
-            return compileScalarFieldReader(field);
-        case "enum":
-            return compileEnumFieldReader(field);
-        case "message":
-            return compileMessageFieldReader(field);
-        case "list":
-            return compileListFieldReader(field);
-        case "map":
-            return compileMapFieldReader(field);
-    }
-}
-function compileScalarFieldReader(field) {
-    const readScalar = compileScalarReader(field.scalar, field.utf8Validation, field.longAsString);
-    const localName = field.localName;
-    if (field.oneof) {
-        const oneofLocalName = field.oneof.localName;
-        return (message, reader) => {
-            message[oneofLocalName] = {
-                case: localName,
-                value: readScalar(reader),
-            };
-        };
-    }
-    return (message, reader) => {
-        message[localName] = readScalar(reader);
-    };
-}
-function compileEnumFieldReader(field) {
-    var _a;
-    const localName = field.localName;
-    const oneofLocalName = (_a = field.oneof) === null || _a === void 0 ? void 0 : _a.localName;
-    if (field.enum.open) {
-        if (oneofLocalName !== undefined) {
-            return (message, reader) => {
-                message[oneofLocalName] = { case: localName, value: reader.int32() };
-            };
-        }
-        return (message, reader) => {
-            message[localName] = reader.int32();
-        };
-    }
-    // Closed enums: unknown values are stored as unknown fields.
-    const values = field.enum.values;
-    const fieldNo = field.number;
-    return (message, reader, ctx, wireType) => {
-        var _a;
-        const val = reader.int32();
-        if (values.some((v) => v.number === val)) {
-            if (oneofLocalName !== undefined) {
-                message[oneofLocalName] = { case: localName, value: val };
-            }
-            else {
-                message[localName] = val;
-            }
-        }
-        else if (ctx.readUnknownFields) {
-            const bytes = [];
-            varint32write(val, bytes);
-            const unknownFields = (_a = message.$unknown) !== null && _a !== void 0 ? _a : [];
-            unknownFields.push({
-                no: fieldNo,
-                wireType,
-                data: new Uint8Array(bytes),
-            });
-            message.$unknown = unknownFields;
-        }
-    };
-}
-function compileMessageFieldReader(field) {
-    const localName = field.localName;
-    const { toMessage, toLocal } = localMessageMapper(field);
-    const readChild = compileChildReader(field);
-    if (field.oneof) {
-        const oneofLocalName = field.oneof.localName;
-        return (message, reader, ctx) => {
-            const oneof = message[oneofLocalName];
-            const child = toMessage(oneof.case === localName ? oneof.value : undefined);
-            readChild(child, reader, ctx);
-            message[oneofLocalName] = { case: localName, value: toLocal(child) };
-        };
-    }
-    return (message, reader, ctx) => {
-        const child = toMessage(message[localName]);
-        readChild(child, reader, ctx);
-        message[localName] = toLocal(child);
-    };
-}
-/**
- * Compile a decoder for the wire format of a message field, honoring the
- * delimited encoding of the field.
- */
-function compileChildReader(field) {
-    const compiledChild = compiledReader(field.message);
-    if (field.delimitedEncoding) {
-        const fieldNo = field.number;
-        return (child, reader, ctx) => compiledChild.readGroup(child, reader, ctx, fieldNo);
-    }
-    return (child, reader, ctx) => compiledChild.read(child, reader, ctx, reader.uint32());
-}
-function compileListFieldReader(field) {
-    const localName = field.localName;
-    if (field.listKind == "message") {
-        const { toMessage, toLocal } = localMessageMapper(field);
-        const readChild = compileChildReader(field);
-        return (message, reader, ctx) => {
-            const child = toMessage(undefined);
-            readChild(child, reader, ctx);
-            message[localName].push(toLocal(child));
-        };
-    }
-    const scalarType = field.listKind == "enum" ? descriptors_ScalarType.INT32 : field.scalar;
-    const longAsString = field.listKind == "scalar" ? field.longAsString : false;
-    const readScalar = compileScalarReader(scalarType, field.utf8Validation, longAsString);
-    const packedPossible = scalarType != descriptors_ScalarType.STRING && scalarType != descriptors_ScalarType.BYTES;
-    return (message, reader, ctx, wireType) => {
-        const items = message[localName];
-        if (wireType == WireType.LengthDelimited && packedPossible) {
-            const end = reader.uint32() + reader.pos;
-            while (reader.pos < end) {
-                items.push(readScalar(reader));
-            }
-        }
-        else {
-            items.push(readScalar(reader));
-        }
-    };
-}
-function compileMapFieldReader(field) {
-    const localName = field.localName;
-    const readKey = compileScalarReader(field.mapKey, field.utf8Validation, false);
-    const keyZero = scalarZeroValue(field.mapKey, false);
-    let readValue;
-    let valueDefault;
-    switch (field.mapKind) {
-        case "scalar": {
-            const scalar = field.scalar;
-            const readScalar = compileScalarReader(scalar, field.utf8Validation, false);
-            readValue = (reader) => readScalar(reader);
-            // Bytes zero values are created per entry, so that entries do not share
-            // one instance.
-            if (scalar == descriptors_ScalarType.BYTES) {
-                valueDefault = () => new Uint8Array(0);
-            }
-            else {
-                const zero = scalarZeroValue(scalar, false);
-                valueDefault = () => zero;
-            }
-            break;
-        }
-        case "enum": {
-            const zero = field.enum.values[0].number;
-            readValue = (reader) => reader.int32();
-            valueDefault = () => zero;
-            break;
-        }
-        case "message": {
-            const { toMessage, toLocal } = localMessageMapper(field);
-            const readChild = compiledReader(field.message).read;
-            readValue = (reader, ctx) => {
-                const child = toMessage(undefined);
-                readChild(child, reader, ctx, reader.uint32());
-                return toLocal(child);
-            };
-            valueDefault = () => toLocal(toMessage(undefined));
-            break;
-        }
-    }
-    return (message, reader, ctx) => {
-        const record = message[localName];
-        let key;
-        let val;
-        // Read the length of the map entry, which is a varint.
-        const len = reader.uint32();
-        // Calculate end AFTER advancing reader.pos (above), so that reader.pos is
-        // at the start of the map entry.
-        const end = reader.pos + len;
-        while (reader.pos < end) {
-            // Map entries have the key in field 1, and the value in field 2.
-            const [fieldNo] = reader.tag();
-            switch (fieldNo) {
-                case 1:
-                    key = readKey(reader);
-                    break;
-                case 2:
-                    val = readValue(reader, ctx);
-                    break;
-            }
-        }
-        if (key === undefined) {
-            key = keyZero;
-        }
-        if (val === undefined) {
-            val = valueDefault();
-        }
-        // Object property keys are always strings or symbols. Assigning with a
-        // boolean, number, or bigint key implicitly converts it to a string.
-        record[key] = val;
-    };
-}
-/**
- * Returns a reader for a scalar value. For 64-bit integers, BinaryReader
- * already returns the local representation (bigint or string), so, unlike in
- * the reflection layer, no validation is needed here.
- */
-function compileScalarReader(type, utf8Validation, longAsString) {
-    switch (type) {
-        case descriptors_ScalarType.STRING:
-            return (reader) => reader.string(utf8Validation);
-        case descriptors_ScalarType.BOOL:
-            return (reader) => reader.bool();
-        case descriptors_ScalarType.DOUBLE:
-            return (reader) => reader.double();
-        case descriptors_ScalarType.FLOAT:
-            return (reader) => reader.float();
-        case descriptors_ScalarType.INT32:
-            return (reader) => reader.int32();
-        case descriptors_ScalarType.INT64:
-            if (longAsString) {
-                return (reader) => String(reader.int64());
-            }
-            return (reader) => reader.int64();
-        case descriptors_ScalarType.UINT64:
-            if (longAsString) {
-                return (reader) => String(reader.uint64());
-            }
-            return (reader) => reader.uint64();
-        case descriptors_ScalarType.FIXED64:
-            if (longAsString) {
-                return (reader) => String(reader.fixed64());
-            }
-            return (reader) => reader.fixed64();
-        case descriptors_ScalarType.BYTES:
-            return (reader) => reader.bytes();
-        case descriptors_ScalarType.FIXED32:
-            return (reader) => reader.fixed32();
-        case descriptors_ScalarType.SFIXED32:
-            return (reader) => reader.sfixed32();
-        case descriptors_ScalarType.SFIXED64:
-            if (longAsString) {
-                return (reader) => String(reader.sfixed64());
-            }
-            return (reader) => reader.sfixed64();
-        case descriptors_ScalarType.SINT64:
-            if (longAsString) {
-                return (reader) => String(reader.sint64());
-            }
-            return (reader) => reader.sint64();
-        case descriptors_ScalarType.UINT32:
-            return (reader) => reader.uint32();
-        case descriptors_ScalarType.SINT32:
-            return (reader) => reader.sint32();
-    }
-}
-
 ;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/codegenv2/file.js
 // Copyright 2021-2026 Buf Technologies, Inc.
 //
@@ -53302,7 +53711,7 @@ function writeTypeOfScalar(type) {
 function anyPack(schema, message, into) {
     let ret = false;
     if (!into) {
-        into = create_create(AnySchema);
+        into = create(AnySchema);
         ret = true;
     }
     into.value = to_binary_toBinary(schema, message);
@@ -53466,7 +53875,7 @@ class ReflectMessageImpl {
         this.maps = new Map();
         this.check = check;
         this.desc = messageDesc;
-        this.message = this[unsafeLocal] = message !== null && message !== void 0 ? message : create_create(messageDesc);
+        this.message = this[unsafeLocal] = message !== null && message !== void 0 ? message : create(messageDesc);
         this.fields = messageDesc.fields;
         this.oneofs = messageDesc.oneofs;
         this.members = messageDesc.members;
@@ -54013,7 +54422,7 @@ function createExtensionContainer(extension, value) {
     const localName = extension.typeName;
     const field = Object.assign(Object.assign({}, extension), { kind: "field", parent: extension.extendee, localName });
     const desc = Object.assign(Object.assign({}, extension.extendee), { fields: [field], members: [field], oneofs: [] });
-    const container = create_create(desc, value !== undefined ? { [localName]: value } : undefined);
+    const container = create(desc, value !== undefined ? { [localName]: value } : undefined);
     return [
         reflect(desc, container),
         field,
@@ -54025,7 +54434,7 @@ function createExtensionContainer(extension, value) {
                 if (isWrapperDesc(desc)) {
                     return scalarZeroValue(desc.fields[0].scalar, desc.fields[0].longAsString);
                 }
-                return create_create(desc);
+                return create(desc);
             }
             return value;
         },
@@ -54142,7 +54551,7 @@ function mergeFromJsonString(schema, target, json, options) {
  * duplicate-key checking.
  */
 function fromJson(schema, json, options) {
-    const message = create_create(schema);
+    const message = create(schema);
     readMessage(schema, message, json, options);
     return message;
 }
@@ -54979,7 +55388,7 @@ function anyFromJson(any, json, ctx) {
     if (!desc) {
         throw new Error(`cannot decode message ${any.$typeName} from JSON: ${typeUrl} is not in the type registry`);
     }
-    const message = create_create(desc);
+    const message = create(desc);
     if (hasCustomJsonRepresentation(desc) &&
         Object.prototype.hasOwnProperty.call(json, "value")) {
         from_json_compiledReader(desc)(message, json.value, ctx);
@@ -55060,7 +55469,7 @@ function structFromJson(struct, json, ctx) {
     const keys = Object.keys(json);
     for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
-        const parsedValue = create_create(ValueSchema);
+        const parsedValue = create(ValueSchema);
         valueFromJson(parsedValue, json[key], ctx);
         struct.fields[key] = parsedValue;
     }
@@ -55084,12 +55493,12 @@ function valueFromJson(value, json, ctx) {
                 value.kind = { case: "nullValue", value: NullValue.NULL_VALUE };
             }
             else if (Array.isArray(json)) {
-                const listValue = create_create(ListValueSchema);
+                const listValue = create(ListValueSchema);
                 listValueFromJson(listValue, json, ctx);
                 value.kind = { case: "listValue", value: listValue };
             }
             else {
-                const struct = create_create(StructSchema);
+                const struct = create(StructSchema);
                 structFromJson(struct, json, ctx);
                 value.kind = { case: "structValue", value: struct };
             }
@@ -55105,7 +55514,7 @@ function listValueFromJson(listValue, json, ctx) {
         throw new Error(`cannot decode message ${listValue.$typeName} from JSON ${formatVal(json)}`);
     }
     for (let i = 0; i < json.length; i++) {
-        const value = create_create(ValueSchema);
+        const value = create(ValueSchema);
         valueFromJson(value, json[i], ctx);
         listValue.values.push(value);
     }
@@ -55210,286 +55619,6 @@ function appendHeaders(...headers) {
     return h;
 }
 
-;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/code.js
-// Copyright 2021-2026 The Connect Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-/**
- * Connect represents categories of errors as codes, and each code maps to a
- * specific HTTP status code. The codes and their semantics were chosen to
- * match gRPC. Only the codes below are valid — there are no user-defined
- * codes.
- *
- * See the specification at https://connectrpc.com/docs/protocol#error-codes
- * for details.
- */
-var code_Code;
-(function (Code) {
-    /**
-     * Canceled, usually by the user
-     */
-    Code[Code["Canceled"] = 1] = "Canceled";
-    /**
-     * Unknown error
-     */
-    Code[Code["Unknown"] = 2] = "Unknown";
-    /**
-     * Argument invalid regardless of system state
-     */
-    Code[Code["InvalidArgument"] = 3] = "InvalidArgument";
-    /**
-     * Operation expired, may or may not have completed.
-     */
-    Code[Code["DeadlineExceeded"] = 4] = "DeadlineExceeded";
-    /**
-     * Entity not found.
-     */
-    Code[Code["NotFound"] = 5] = "NotFound";
-    /**
-     * Entity already exists.
-     */
-    Code[Code["AlreadyExists"] = 6] = "AlreadyExists";
-    /**
-     * Operation not authorized.
-     */
-    Code[Code["PermissionDenied"] = 7] = "PermissionDenied";
-    /**
-     * Quota exhausted.
-     */
-    Code[Code["ResourceExhausted"] = 8] = "ResourceExhausted";
-    /**
-     * Argument invalid in current system state.
-     */
-    Code[Code["FailedPrecondition"] = 9] = "FailedPrecondition";
-    /**
-     * Operation aborted.
-     */
-    Code[Code["Aborted"] = 10] = "Aborted";
-    /**
-     * Out of bounds, use instead of FailedPrecondition.
-     */
-    Code[Code["OutOfRange"] = 11] = "OutOfRange";
-    /**
-     * Operation not implemented or disabled.
-     */
-    Code[Code["Unimplemented"] = 12] = "Unimplemented";
-    /**
-     * Internal error, reserved for "serious errors".
-     */
-    Code[Code["Internal"] = 13] = "Internal";
-    /**
-     * Unavailable, client should back off and retry.
-     */
-    Code[Code["Unavailable"] = 14] = "Unavailable";
-    /**
-     * Unrecoverable data loss or corruption.
-     */
-    Code[Code["DataLoss"] = 15] = "DataLoss";
-    /**
-     * Request isn't authenticated.
-     */
-    Code[Code["Unauthenticated"] = 16] = "Unauthenticated";
-})(code_Code || (code_Code = {}));
-
-;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect/code-string.js
-// Copyright 2021-2026 The Connect Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-/**
- * codeToString returns the string representation of a Code.
- *
- * @private Internal code, does not follow semantic versioning.
- */
-function code_string_codeToString(value) {
-    const name = code_Code[value];
-    if (typeof name != "string") {
-        return value.toString();
-    }
-    return (name[0].toLowerCase() +
-        name.substring(1).replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()));
-}
-let stringToCode;
-/**
- * codeFromString parses the string representation of a Code in snake_case.
- * For example, the string "permission_denied" parses into Code.PermissionDenied.
- *
- * If the given string cannot be parsed, the function returns undefined.
- *
- * @private Internal code, does not follow semantic versioning.
- */
-function codeFromString(value) {
-    if (!stringToCode) {
-        stringToCode = {};
-        for (const value of Object.values(code_Code)) {
-            if (typeof value == "string") {
-                continue;
-            }
-            stringToCode[code_string_codeToString(value)] = value;
-        }
-    }
-    return stringToCode[value];
-}
-
-;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/connect-error.js
-// Copyright 2021-2026 The Connect Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-
-
-/**
- * ConnectError captures four pieces of information: a Code, an error
- * message, an optional cause of the error, and an optional collection of
- * arbitrary Protobuf messages called  "details".
- *
- * Because developer tools typically show just the error message, we prefix
- * it with the status code, so that the most important information is always
- * visible immediately.
- *
- * Error details are wrapped with google.protobuf.Any on the wire, so that
- * a server or middleware can attach arbitrary data to an error. Use the
- * method findDetails() to retrieve the details.
- */
-class connect_error_ConnectError extends Error {
-    /**
-     * Create a new ConnectError.
-     * If no code is provided, code "unknown" is used.
-     * Outgoing details are only relevant for the server side - a service may
-     * raise an error with details, and it is up to the protocol implementation
-     * to encode and send the details along with the error.
-     */
-    constructor(message, code = code_Code.Unknown, metadata, outgoingDetails, cause) {
-        super(createMessage(message, code));
-        this.name = "ConnectError";
-        /**
-         * @private Internal field, indicates whether this error was parsed from the
-         * wire by a Connect client, as opposed to being created by application code.
-         *
-         * Do not set this field in application code.
-         */
-        this.isWireError = false;
-        // see https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-2.html#example
-        Object.setPrototypeOf(this, new.target.prototype);
-        this.rawMessage = message;
-        this.code = code;
-        this.metadata = new Headers(metadata !== null && metadata !== void 0 ? metadata : {});
-        this.details = outgoingDetails !== null && outgoingDetails !== void 0 ? outgoingDetails : [];
-        this.cause = cause;
-    }
-    /**
-     * Convert any value - typically a caught error into a ConnectError,
-     * following these rules:
-     * - If the value is already a ConnectError, return it as is.
-     * - If the value is an AbortError or TimeoutError from the fetch API, return
-     *   the message of the error with code Canceled.
-     * - For other Errors, return the error message with code Unknown by default.
-     * - For other values, return the values String representation as a message,
-     *   with the code Unknown by default.
-     * The original value will be used for the "cause" property for the new
-     * ConnectError.
-     */
-    static from(reason, code = code_Code.Unknown) {
-        if (reason instanceof connect_error_ConnectError) {
-            return reason;
-        }
-        if (reason instanceof Error) {
-            if (reason.name == "AbortError" || reason.name == "TimeoutError") {
-                // Fetch requests can only be canceled with an AbortController,
-                // or with AbortSignal.timeout().
-                return new connect_error_ConnectError(reason.message, code_Code.Canceled);
-            }
-            return new connect_error_ConnectError(reason.message, code, undefined, undefined, reason);
-        }
-        return new connect_error_ConnectError(String(reason), code, undefined, undefined, reason);
-    }
-    static [Symbol.hasInstance](v) {
-        if (!(v instanceof Error)) {
-            return false;
-        }
-        if (Object.getPrototypeOf(v) === connect_error_ConnectError.prototype) {
-            return true;
-        }
-        return (v.name === "ConnectError" &&
-            "code" in v &&
-            typeof v.code === "number" &&
-            "metadata" in v &&
-            "details" in v &&
-            Array.isArray(v.details) &&
-            "rawMessage" in v &&
-            typeof v.rawMessage == "string" &&
-            "cause" in v);
-    }
-    findDetails(typeOrRegistry) {
-        const registry = typeOrRegistry.kind === "message"
-            ? {
-                getMessage: (typeName) => typeName === typeOrRegistry.typeName ? typeOrRegistry : undefined,
-            }
-            : typeOrRegistry;
-        const details = [];
-        for (const data of this.details) {
-            if ("desc" in data) {
-                if (registry.getMessage(data.desc.typeName)) {
-                    details.push(create_create(data.desc, data.value));
-                }
-                continue;
-            }
-            const desc = registry.getMessage(data.type);
-            if (desc) {
-                try {
-                    details.push(from_binary_fromBinary(desc, data.value));
-                }
-                catch (_) {
-                    // We silently give up if we are unable to parse the detail, because
-                    // that appears to be the least worst behavior.
-                    // It is very unlikely that a user surrounds a catch body handling the
-                    // error with another try-catch statement, and we do not want to
-                    // recommend doing so.
-                }
-            }
-        }
-        return details;
-    }
-}
-/**
- * Create an error message, prefixing the given code.
- */
-function createMessage(message, code) {
-    return message.length
-        ? `[${code_string_codeToString(code)}] ${message}`
-        : `[${code_string_codeToString(code)}]`;
-}
-
 ;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/to-json.js
 // Copyright 2021-2026 Buf Technologies, Inc.
 //
@@ -55533,7 +55662,7 @@ function to_json_makeWriteOptions(options) {
  * Serialize the message to a JSON value, a JavaScript value that can be
  * passed to JSON.stringify().
  */
-function to_json_toJson(schema, message, options) {
+function toJson(schema, message, options) {
     return to_json_compiledWriter(schema)(to_json_makeWriteOptions(options), message);
 }
 /**
@@ -55541,7 +55670,7 @@ function to_json_toJson(schema, message, options) {
  */
 function toJsonString(schema, message, options) {
     var _a;
-    const jsonValue = to_json_toJson(schema, message, options);
+    const jsonValue = toJson(schema, message, options);
     return JSON.stringify(jsonValue, null, (_a = options === null || options === void 0 ? void 0 : options.prettySpaces) !== null && _a !== void 0 ? _a : 0);
 }
 /**
@@ -56284,103 +56413,6 @@ function applyInterceptors(next, interceptors) {
     return next;
 }
 
-;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol/signals.js
-// Copyright 2021-2026 The Connect Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-
-/**
- * Create an AbortController that is automatically aborted if one of the given
- * signals is aborted.
- *
- * For convenience, the linked AbortSignals can be undefined.
- *
- * If the controller or any of the signals is aborted, all event listeners are
- * removed.
- *
- * @private Internal code, does not follow semantic versioning.
- */
-function createLinkedAbortController(...signals) {
-    const controller = new AbortController();
-    const sa = signals.filter((s) => s !== undefined).concat(controller.signal);
-    for (const signal of sa) {
-        if (signal.aborted) {
-            onAbort.apply(signal);
-            break;
-        }
-        signal.addEventListener("abort", onAbort);
-    }
-    function onAbort() {
-        if (!controller.signal.aborted) {
-            controller.abort(getAbortSignalReason(this));
-        }
-        for (const signal of sa) {
-            signal.removeEventListener("abort", onAbort);
-        }
-    }
-    return controller;
-}
-/**
- * Create a deadline signal. The returned object contains an AbortSignal, but
- * also a cleanup function to stop the timer, which must be called once the
- * calling code is no longer interested in the signal.
- *
- * Ideally, we would simply use AbortSignal.timeout(), but it is not widely
- * available yet.
- *
- * @private Internal code, does not follow semantic versioning.
- */
-function createDeadlineSignal(timeoutMs) {
-    const controller = new AbortController();
-    const listener = () => {
-        controller.abort(new connect_error_ConnectError("the operation timed out", code_Code.DeadlineExceeded));
-    };
-    let timeoutId;
-    if (timeoutMs !== undefined) {
-        if (timeoutMs <= 0)
-            listener();
-        else
-            timeoutId = setTimeout(listener, timeoutMs);
-    }
-    return {
-        signal: controller.signal,
-        cleanup: () => clearTimeout(timeoutId),
-    };
-}
-/**
- * Returns the reason why an AbortSignal was aborted. Returns undefined if the
- * signal has not been aborted.
- *
- * The property AbortSignal.reason is not widely available. This function
- * returns an AbortError if the signal is aborted, but reason is undefined.
- *
- * @private Internal code, does not follow semantic versioning.
- */
-function getAbortSignalReason(signal) {
-    if (!signal.aborted) {
-        return undefined;
-    }
-    if (signal.reason !== undefined) {
-        return signal.reason;
-    }
-    // AbortSignal.reason is available in Node.js v16, v18, and later,
-    // and in all browsers since early 2022.
-    const e = new Error("This operation was aborted");
-    e.name = "AbortError";
-    return e;
-}
-
 ;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol/normalize.js
 // Copyright 2021-2026 The Connect Authors
 //
@@ -56401,7 +56433,7 @@ function getAbortSignalReason(signal) {
  *  specified message type as input, and returns full instances.
  */
 function normalize(desc, message) {
-    return create_create(desc, message);
+    return create(desc, message);
 }
 /**
  * Takes an AsyncIterable of partial protobuf messages of the
@@ -56471,53 +56503,113 @@ function runUnaryCall(opt) {
  * function is only used when implementing a Transport.
  */
 function runStreamingCall(opt) {
-    const next = applyInterceptors(opt.next, opt.interceptors);
     const [signal, abort, done] = setupSignal(opt);
-    const req = Object.assign(Object.assign({}, opt.req), { message: normalizeIterable(opt.req.method.input, opt.req.message), signal });
     let doneCalled = false;
-    // Call return on the request iterable to indicate
-    // that we will no longer consume it and it should
-    // cleanup any allocated resources.
-    signal.addEventListener("abort", function () {
+    // Resolves once the call ends. This happens when the signal is aborted,
+    // regardless of success or failure.
+    const aborted = new Promise((resolve) => {
+        if (signal.aborted) {
+            resolve();
+        }
+        else {
+            signal.addEventListener("abort", () => resolve());
+        }
+    });
+    // Once the call ends, call return on the request iterable so it can clean up
+    // any allocated resources.
+    void aborted.then(() => {
         var _a, _b;
         const it = opt.req.message[Symbol.asyncIterator]();
-        // If the signal is aborted due to an error, we want to throw
-        // the error to the request iterator.
+        // If the signal is aborted due to an error, we throw the error to the
+        // request iterator.
         if (!doneCalled) {
-            (_a = it.throw) === null || _a === void 0 ? void 0 : _a.call(it, this.reason).catch(() => {
-                // throw returns a promise, which we don't care about.
-                //
-                // Uncaught promises are thrown at sometime/somewhere by the event loop,
-                // this is to ensure error is caught and ignored.
-            });
+            const error = connect_error_ConnectError.from(getAbortSignalReason(signal), code_Code.Canceled);
+            (_a = it.throw) === null || _a === void 0 ? void 0 : _a.call(it, error).catch(() => { });
         }
-        (_b = it.return) === null || _b === void 0 ? void 0 : _b.call(it).catch(() => {
-            // return returns a promise, which we don't care about.
-            //
-            // Uncaught promises are thrown at sometime/somewhere by the event loop,
-            // this is to ensure error is caught and ignored.
-        });
+        (_b = it.return) === null || _b === void 0 ? void 0 : _b.call(it).catch(() => { });
     });
+    const next = applyInterceptors(async (req) => {
+        const res = await opt.next(req);
+        const it = res.message[Symbol.asyncIterator]();
+        // Once the call ends, call return on the transport iterable so it can
+        // clean up any allocated resources.
+        void aborted.then(() => { var _a; return (_a = it.return) === null || _a === void 0 ? void 0 : _a.call(it).catch(() => { }); });
+        return Object.assign(Object.assign({}, res), { 
+            // This stream sits between the interceptors and the transport. Once
+            // the call ends, it ends every read with the call's outcome. It races
+            // each read against the signal, so it doesn't rely on the transport
+            // honoring the signal.
+            message: {
+                [Symbol.asyncIterator]: () => ({
+                    next: async () => {
+                        const result = signal.aborted
+                            ? undefined
+                            : await raceSignal(it.next(), signal, () => undefined);
+                        if (result !== undefined) {
+                            return result;
+                        }
+                        // The call was aborted, so we end the stream.
+                        return doneCalled
+                            ? { done: true, value: undefined }
+                            : abort(getAbortSignalReason(signal));
+                    },
+                }),
+            } });
+    }, opt.interceptors);
+    const req = Object.assign(Object.assign({}, opt.req), { message: normalizeIterable(opt.req.method.input, opt.req.message), signal });
     return next(req).then((res) => {
+        const it = res.message[Symbol.asyncIterator]();
+        // Once the call ends, pull the response stream until it finishes, so each
+        // interceptor in the chain sees the outcome and runs its cleanup. We rely
+        // on next() rather than passing return() or throw() down the chain, because
+        // interceptors may not implement those correctly.
+        const drained = aborted.then(async () => {
+            try {
+                while ((await it.next()).done !== true) { }
+            }
+            catch (_a) { }
+        });
         return Object.assign(Object.assign({}, res), { message: {
-                [Symbol.asyncIterator]() {
-                    const it = res.message[Symbol.asyncIterator]();
-                    return {
-                        next() {
-                            if (!doneCalled && signal.aborted) {
-                                return abort(getAbortSignalReason(signal));
+                [Symbol.asyncIterator]: () => ({
+                    async next() {
+                        if (signal.aborted) {
+                            await drained;
+                            return doneCalled
+                                ? { done: true, value: undefined }
+                                : abort(getAbortSignalReason(signal));
+                        }
+                        try {
+                            const result = await it.next();
+                            if (result.done === true) {
+                                doneCalled = true;
+                                done();
                             }
-                            return it.next().then((r) => {
-                                if (r.done == true) {
-                                    doneCalled = true;
-                                    done();
-                                }
-                                return r;
-                            }, abort);
-                        },
-                        // We deliberately omit throw/return.
-                    };
-                },
+                            return result;
+                        }
+                        catch (e) {
+                            return abort(e);
+                        }
+                    },
+                    async return(value) {
+                        if (!signal.aborted) {
+                            doneCalled = true;
+                            done();
+                        }
+                        await drained;
+                        return { done: true, value };
+                    },
+                    async throw(reason) {
+                        if (doneCalled) {
+                            throw connect_error_ConnectError.from(reason);
+                        }
+                        try {
+                            return await abort(reason);
+                        }
+                        finally {
+                            await drained;
+                        }
+                    },
+                }),
             } });
     }, abort);
 }
@@ -56791,7 +56883,7 @@ function createEnvelopeReadableStream(stream) {
                 const result = await reader.read();
                 if (result.done) {
                     if (buffer.byteLength > 0) {
-                        controller.error(new connect_error_ConnectError("protocol error: incomplete envelope", code_Code.InvalidArgument));
+                        controller.error(new connect_error_ConnectError("protocol error: incomplete envelope", code_Code.Internal));
                     }
                     controller.close();
                 }
@@ -57143,7 +57235,7 @@ function requestHeader(methodKind, useBinaryFormat, timeoutMs, userProvidedHeade
         // Note that we do not strictly comply with gRPC user agents.
         // We use "connect-es/1.2.3" where gRPC would use "grpc-es/1.2.3".
         // See https://github.com/grpc/grpc/blob/c462bb8d485fc1434ecfae438823ca8d14cf3154/doc/PROTOCOL-HTTP2.md#user-agents
-        result.set(headerUserAgent, "connect-es/2.2.0");
+        result.set(headerUserAgent, "connect-es/2.4.2");
     }
     return result;
 }
@@ -57501,7 +57593,7 @@ function errorFromJsonBytes(bytes, metadata, fallback) {
  *
  * @private Internal code, does not follow semantic versioning.
  */
-function error_json_errorToJson(error, jsonWriteOptions) {
+function errorToJson(error, jsonWriteOptions) {
     const o = {
         code: codeToString(error.code),
     };
@@ -57515,7 +57607,7 @@ function error_json_errorToJson(error, jsonWriteOptions) {
                 const msg = create(detail.desc, detail.value);
                 const i = {
                     type: detail.desc.typeName,
-                    value: toBinary(detail.desc, msg),
+                    value: to_binary_toBinary(detail.desc, msg),
                 };
                 try {
                     i.debug = toJson(detail.desc, msg, jsonWriteOptions);
@@ -57532,7 +57624,7 @@ function error_json_errorToJson(error, jsonWriteOptions) {
         })
             .map((_a) => {
             var { value } = _a, rest = __rest(_a, ["value"]);
-            return (Object.assign(Object.assign({}, rest), { value: base64Encode(value, "std_raw") }));
+            return (Object.assign(Object.assign({}, rest), { value: base64_encoding_base64Encode(value, "std_raw") }));
         });
     }
     return o;
@@ -57546,7 +57638,7 @@ function error_json_errorToJson(error, jsonWriteOptions) {
 function errorToJsonBytes(error, jsonWriteOptions) {
     const textEncoder = new TextEncoder();
     try {
-        const jsonObject = error_json_errorToJson(error, jsonWriteOptions);
+        const jsonObject = errorToJson(error, jsonWriteOptions);
         const jsonString = JSON.stringify(jsonObject);
         return textEncoder.encode(jsonString);
     }
@@ -57607,6 +57699,100 @@ function trailerMux(header, trailer) {
     return h;
 }
 
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-grpc/headers.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+/**
+ * @private Internal code, does not follow semantic versioning.
+ */
+const headers_headerContentType = "Content-Type";
+const headerEncoding = "Grpc-Encoding";
+const headerAcceptEncoding = "Grpc-Accept-Encoding";
+const headers_headerTimeout = "Grpc-Timeout";
+const headerGrpcStatus = "Grpc-Status";
+const headerGrpcMessage = "Grpc-Message";
+const headerGrpcDetails = "Grpc-Status-Details-Bin";
+const headerStatusDetailsBin = "Grpc-Status-Details-Bin";
+const headerMessageType = "Grpc-Message-Type";
+const headers_headerUserAgent = "User-Agent";
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol/protocol-headers.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+/**
+ * The set of HTTP header names that carry protocol-level information for the
+ * Connect, gRPC, and gRPC-Web protocols. These are reserved by the protocol
+ * implementation and are not considered user metadata.
+ *
+ * Mirrors protocolHeaders in connect-go. Any changes to this constant must be
+ * made there first.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const protocolHeaders = new Set([
+    // HTTP headers.
+    headerContentType,
+    headerUnaryContentLength,
+    headers_headerUnaryEncoding,
+    headerHost,
+    headerUserAgent,
+    headerTrailer,
+    headerDate,
+    // Connect headers.
+    headers_headerUnaryAcceptEncoding,
+    headerUnaryTrailerPrefix,
+    headers_headerStreamEncoding,
+    headers_headerStreamAcceptEncoding,
+    headerTimeout,
+    headers_headerProtocolVersion,
+    // gRPC headers.
+    headerEncoding,
+    headerAcceptEncoding,
+    headers_headerTimeout,
+    headerGrpcStatus,
+    headerGrpcMessage,
+    headerGrpcDetails,
+].map((name) => name.toLowerCase()));
+/**
+ * Append all headers from `from` into `into`, skipping any protocol headers.
+ *
+ * Mirrors mergeNonProtocolHeaders in connect-go. Any changes to this method must be
+ * made there first.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function mergeNonProtocolHeaders(into, from) {
+    from.forEach((value, key) => {
+        if (!protocolHeaders.has(key.toLowerCase())) {
+            into.append(key, value);
+        }
+    });
+}
+
 ;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect/end-stream.js
 // Copyright 2021-2026 The Connect Authors
 //
@@ -57642,7 +57828,6 @@ function endStreamFromJson(data) {
     const parseErr = new connect_error_ConnectError("invalid end stream", code_Code.Unknown);
     let jsonValue;
     try {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         jsonValue = JSON.parse(typeof data == "string" ? data : new TextDecoder().decode(data));
     }
     catch (e) {
@@ -57703,7 +57888,6 @@ function endStreamToJson(metadata, error, jsonWriteOptions) {
         hasMetadata = true;
         md[key] = [value];
     });
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (hasMetadata) {
         es.metadata = md;
     }
@@ -57740,33 +57924,7 @@ function createEndStreamSerialization(options) {
     };
 }
 
-;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect-web/dist/esm/assert-fetch-api.js
-// Copyright 2021-2026 The Connect Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-/**
- * Asserts that the fetch API is available.
- */
-function assertFetchApi() {
-    try {
-        new Headers();
-    }
-    catch (_) {
-        throw new Error("connect-web requires the fetch API. Are you running on an old version of Node.js? Node.js is not supported in Connect for Web - please stay tuned for Connect for Node.");
-    }
-}
-
-;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect-web/dist/esm/connect-transport.js
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect-web/dist/esm/connect-fetch.js
 // Copyright 2021-2026 The Connect Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -57798,162 +57956,899 @@ var __asyncGenerator = (undefined && undefined.__asyncGenerator) || function (th
 
 
 
-
 const fetchOptions = {
     redirect: "error",
 };
 /**
- * Create a Transport for the Connect protocol, which makes unary and
- * server-streaming methods available to web browsers. It uses the fetch
- * API to make HTTP requests.
+ * Runs a unary call with the fetch API.
  */
-function createConnectTransport(options) {
+async function fetchUnary(options, method, signal, timeoutMs, header, message, contextValues) {
     var _a;
-    assertFetchApi();
     const useBinaryFormat = (_a = options.useBinaryFormat) !== null && _a !== void 0 ? _a : false;
-    return {
-        async unary(method, signal, timeoutMs, header, message, contextValues) {
-            const { serialize, parse } = createClientMethodSerializers(method, useBinaryFormat, options.jsonOptions, options.binaryOptions);
-            timeoutMs =
-                timeoutMs === undefined
-                    ? options.defaultTimeoutMs
-                    : timeoutMs <= 0
-                        ? undefined
-                        : timeoutMs;
-            return await runUnaryCall({
-                interceptors: options.interceptors,
-                signal,
-                timeoutMs,
-                req: {
-                    stream: false,
-                    service: method.parent,
-                    method,
-                    requestMethod: "POST",
-                    url: createMethodUrl(options.baseUrl, method),
-                    header: requestHeader(method.methodKind, useBinaryFormat, timeoutMs, header, false),
-                    contextValues: contextValues !== null && contextValues !== void 0 ? contextValues : createContextValues(),
-                    message,
-                },
-                next: async (req) => {
-                    var _a;
-                    const useGet = options.useHttpGet === true &&
-                        method.idempotency ===
-                            MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS;
-                    let body = null;
-                    if (useGet) {
-                        req = transformConnectPostToGetRequest(req, serialize(req.message), useBinaryFormat);
-                    }
-                    else {
-                        body = serialize(req.message);
-                    }
-                    const fetch = (_a = options.fetch) !== null && _a !== void 0 ? _a : globalThis.fetch;
-                    const response = await fetch(req.url, Object.assign(Object.assign({}, fetchOptions), { method: req.requestMethod, headers: req.header, signal: req.signal, body }));
-                    const { isUnaryError, unaryError } = validateResponse(method.methodKind, useBinaryFormat, response.status, response.headers);
-                    if (isUnaryError) {
-                        throw errorFromJson((await response.json()), appendHeaders(...trailerDemux(response.headers)), unaryError);
-                    }
-                    const [demuxedHeader, demuxedTrailer] = trailerDemux(response.headers);
-                    return {
-                        stream: false,
-                        service: method.parent,
-                        method,
-                        header: demuxedHeader,
-                        message: useBinaryFormat
-                            ? parse(new Uint8Array(await response.arrayBuffer()))
-                            : fromJson(method.output, (await response.json()), getJsonOptions(options.jsonOptions)),
-                        trailer: demuxedTrailer,
-                    };
-                },
-            });
+    const { serialize, parse } = createClientMethodSerializers(method, useBinaryFormat, options.jsonOptions, options.binaryOptions);
+    return await runUnaryCall({
+        interceptors: options.interceptors,
+        signal,
+        timeoutMs,
+        req: {
+            stream: false,
+            service: method.parent,
+            method,
+            requestMethod: "POST",
+            url: createMethodUrl(options.baseUrl, method),
+            header: requestHeader(method.methodKind, useBinaryFormat, timeoutMs, header, false),
+            contextValues: contextValues !== null && contextValues !== void 0 ? contextValues : createContextValues(),
+            message,
         },
-        async stream(method, signal, timeoutMs, header, input, contextValues) {
-            const { serialize, parse } = createClientMethodSerializers(method, useBinaryFormat, options.jsonOptions, options.binaryOptions);
-            function parseResponseBody(body, trailerTarget, header, signal) {
-                return __asyncGenerator(this, arguments, function* parseResponseBody_1() {
-                    const reader = createEnvelopeReadableStream(body).getReader();
-                    let endStreamReceived = false;
-                    for (;;) {
-                        const result = yield __await(reader.read());
-                        if (result.done) {
-                            break;
-                        }
-                        const { flags, data } = result.value;
-                        if ((flags & compression_compressedFlag) === compression_compressedFlag) {
-                            throw new connect_error_ConnectError(`protocol error: received unsupported compressed output`, code_Code.Internal);
-                        }
-                        if ((flags & endStreamFlag) === endStreamFlag) {
-                            endStreamReceived = true;
-                            const endStream = endStreamFromJson(data);
-                            if (endStream.error) {
-                                const error = endStream.error;
-                                header.forEach((value, key) => {
-                                    error.metadata.append(key, value);
-                                });
-                                throw error;
-                            }
-                            endStream.metadata.forEach((value, key) => trailerTarget.set(key, value));
-                            continue;
-                        }
-                        yield yield __await(parse(data));
-                    }
-                    // Node wil not throw an AbortError on `read` if the
-                    // signal is aborted before `getReader` is called.
-                    // As a work around we check at the end and throw.
-                    //
-                    // Ref: https://github.com/nodejs/undici/issues/1940
-                    if ("throwIfAborted" in signal) {
-                        // We assume that implementations without `throwIfAborted` (old
-                        // browsers) do honor aborted signals on `read`.
-                        signal.throwIfAborted();
-                    }
-                    if (!endStreamReceived) {
-                        throw "missing EndStreamResponse";
-                    }
+        next: async (req) => {
+            var _a;
+            const useGet = options.useHttpGet === true &&
+                method.idempotency === MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS;
+            let body = null;
+            if (useGet) {
+                req = transformConnectPostToGetRequest(req, serialize(req.message), useBinaryFormat);
+            }
+            else {
+                body = serialize(req.message);
+            }
+            const fetch = (_a = options.fetch) !== null && _a !== void 0 ? _a : globalThis.fetch;
+            const response = await fetch(req.url, Object.assign(Object.assign({}, fetchOptions), { method: req.requestMethod, headers: req.header, signal: req.signal, body }));
+            const { isUnaryError, unaryError } = validateResponse(method.methodKind, useBinaryFormat, response.status, response.headers);
+            if (isUnaryError) {
+                throw errorFromJson((await response.json()), appendHeaders(...trailerDemux(response.headers)), unaryError);
+            }
+            const [demuxedHeader, demuxedTrailer] = trailerDemux(response.headers);
+            return {
+                stream: false,
+                service: method.parent,
+                method,
+                header: demuxedHeader,
+                message: useBinaryFormat
+                    ? parse(new Uint8Array(await response.arrayBuffer()))
+                    : fromJson(method.output, (await response.json()), getJsonOptions(options.jsonOptions)),
+                trailer: demuxedTrailer,
+            };
+        },
+    });
+}
+/**
+ * Runs a server-streaming call with the fetch API.
+ */
+async function fetchStream(options, method, signal, timeoutMs, header, input, contextValues) {
+    var _a;
+    const useBinaryFormat = (_a = options.useBinaryFormat) !== null && _a !== void 0 ? _a : false;
+    return await runStreamingCall({
+        interceptors: options.interceptors,
+        timeoutMs,
+        signal,
+        req: {
+            stream: true,
+            service: method.parent,
+            method,
+            requestMethod: "POST",
+            url: createMethodUrl(options.baseUrl, method),
+            header: requestHeader(method.methodKind, useBinaryFormat, timeoutMs, header, false),
+            contextValues: contextValues !== null && contextValues !== void 0 ? contextValues : createContextValues(),
+            message: input,
+        },
+        next: (req) => openFetchStream(options, method, req),
+    });
+}
+/**
+ * Makes the request of a server-streaming call, and returns once the
+ * response header is read.
+ */
+async function openFetchStream(options, method, req) {
+    var _a, _b;
+    const useBinaryFormat = (_a = options.useBinaryFormat) !== null && _a !== void 0 ? _a : false;
+    const { serialize, parse } = createClientMethodSerializers(method, useBinaryFormat, options.jsonOptions, options.binaryOptions);
+    const fetch = (_b = options.fetch) !== null && _b !== void 0 ? _b : globalThis.fetch;
+    const response = await fetch(req.url, Object.assign(Object.assign({}, fetchOptions), { method: req.requestMethod, headers: req.header, signal: req.signal, body: await createStreamRequestBody(req.message, serialize) }));
+    validateResponse(method.methodKind, useBinaryFormat, response.status, response.headers);
+    if (response.body === null) {
+        throw "missing response body";
+    }
+    const trailer = new Headers();
+    return Object.assign(Object.assign({}, req), { header: response.headers, trailer, message: parseStreamResponseBody(response.body, response.headers, trailer, parse) });
+}
+/**
+ * Creates the request body of a server-streaming call: the request message
+ * in an envelope.
+ */
+async function createStreamRequestBody(input, serialize) {
+    const r = await input[Symbol.asyncIterator]().next();
+    if (r.done == true) {
+        throw "missing request message";
+    }
+    return envelope_encodeEnvelope(0, serialize(r.value));
+}
+/**
+ * Parses the response body of a server-streaming call. Yields the messages, and
+ * handles the EndStreamResponse: its metadata is set on the trailer, and
+ * its error is raised, with the response header added to its metadata.
+ */
+function parseStreamResponseBody(body, header, trailer, parse) {
+    return __asyncGenerator(this, arguments, function* parseStreamResponseBody_1() {
+        const reader = createEnvelopeReadableStream(body).getReader();
+        let endStreamReceived = false;
+        for (;;) {
+            const result = yield __await(reader.read());
+            if (result.done) {
+                break;
+            }
+            const { flags, data } = result.value;
+            if ((flags & compression_compressedFlag) === compression_compressedFlag) {
+                throw new connect_error_ConnectError(`protocol error: received unsupported compressed output`, code_Code.Internal);
+            }
+            if ((flags & endStreamFlag) === endStreamFlag) {
+                endStreamReceived = true;
+                const endStream = endStreamFromJson(data);
+                if (endStream.error) {
+                    const error = endStream.error;
+                    header.forEach((value, key) => {
+                        error.metadata.append(key, value);
+                    });
+                    throw error;
+                }
+                endStream.metadata.forEach((value, key) => trailer.set(key, value));
+                continue;
+            }
+            yield yield __await(parse(data));
+        }
+        if (!endStreamReceived) {
+            throw "missing EndStreamResponse";
+        }
+    });
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect-websocket/query-params.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+/**
+ * The query parameter of the handshake URL that carries the timeout.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const queryParamTimeoutMs = "connect-timeout-ms";
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect-websocket/error.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+/**
+ * Creates the error for a violation of the protocol.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function protocolError(message, cause, code = code_Code.Internal) {
+    return new connect_error_ConnectError(`protocol error: ${message}`, code, undefined, undefined, cause);
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect-websocket/metadata.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+
+/**
+ * Encodes headers as the payload of a Leading-Metadata message.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function encodeMetadata(metadata) {
+    return JSON.stringify([...metadata]);
+}
+/**
+ * Decodes the payload of a Leading-Metadata message into headers.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function decodeMetadata(payload) {
+    try {
+        const json = JSON.parse(payload);
+        if (!Array.isArray(json)) {
+            throw new Error("must be an array");
+        }
+        const metadata = new Headers();
+        for (const [index, entry] of json.entries()) {
+            const [key, ...values] = Array.isArray(entry) ? entry : [];
+            if (typeof key !== "string" ||
+                !values.every((value) => typeof value === "string")) {
+                throw new Error(`entry ${index} must be an array of strings`);
+            }
+            if (!keyRegExp.test(key)) {
+                throw new Error(`key "${key}" must be a lowercase HTTP header name`);
+            }
+            if (metadata.has(key)) {
+                throw new Error(`key "${key}" is repeated`);
+            }
+            if (values.length === 0) {
+                throw new Error(`key "${key}" has no value`);
+            }
+            for (const value of values) {
+                if (!valueRegExp.test(value)) {
+                    throw new Error(`key "${key}" value must be an ASCII HTTP header value`);
+                }
+                metadata.append(key, value);
+            }
+        }
+        return metadata;
+    }
+    catch (e) {
+        throw protocolError(`invalid metadata: ${e.message}`);
+    }
+}
+/**
+ * Rejects headers that a client may not send as Leading-Metadata.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function validateMetadata(metadata) {
+    for (const [key, value] of metadata) {
+        if (reservedKeyRegExp.test(key)) {
+            throw new connect_error_ConnectError(`header "${key}" is reserved, and cannot be sent as metadata`, code_Code.Internal);
+        }
+        // Headers already yields valid lower-case keys, so we only check values.
+        if (!valueRegExp.test(value)) {
+            throw new connect_error_ConnectError(`header "${key}" must have an ASCII HTTP header value`, code_Code.Internal);
+        }
+    }
+}
+/**
+ * Matches a lower-case field name, which is a token in RFC 9110.
+ * See RFC 008 §7.3.1, "Rules for keys and values in a Leading-Metadata message".
+ */
+const keyRegExp = /^[a-z\d_!#$%&'*+.^`|~-]+$/;
+/**
+ * Matches a value of only visible ASCII characters, spaces, and tabs.
+ * See RFC 008 §7.3.1, "Rules for keys and values in a Leading-Metadata message".
+ */
+const valueRegExp = /^[\t\x20-\x7e]*$/;
+/**
+ * Matches the keys that a client may not send as metadata.
+ * See RFC 008 §7.3.2, "Reserved header names".
+ */
+const reservedKeyRegExp = /* @__PURE__ */ new RegExp("^(" +
+    "accept-charset|accept-encoding|access-control-request-headers|" +
+    "access-control-request-method|connection|content-length|cookie|" +
+    "cookie2|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|" +
+    "trailer|transfer-encoding|upgrade|via|x-http-method|" +
+    "x-http-method-override|x-method-override|proxy-.*|sec-.*|connect-.*|" +
+    "content-type|content-encoding" +
+    ")$");
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect-websocket/subprotocol.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+/**
+ * The WebSocket subprotocol that selects the Protobuf binary format.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const subprotocolProto = "connectrpc.1+proto";
+/**
+ * The WebSocket subprotocol that selects the Protobuf JSON format.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const subprotocolJson = "connectrpc.1+json";
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect-websocket/close-code.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Names and codes follow https://www.iana.org/assignments/websocket#close-code-number.
+/**
+ * Normal Closure: the purpose of the connection has been fulfilled.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const closeCodeNormalClosure = 1000;
+/**
+ * Invalid frame payload data: a message had data unlike its type.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const closeCodeInvalidFramePayloadData = 1007;
+/**
+ * Message Too Big: an endpoint received a message too big to process.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const closeCodeMessageTooBig = 1009;
+/**
+ * Connect-over-WebSocket client error: the client ended an RPC because of
+ * a protocol error or another unexpected condition.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+const closeCodeConnectClientError = 3102;
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect/dist/esm/protocol-connect-websocket/message.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+
+
+
+
+
+/**
+ * Marks a message that carries one RPC message.
+ */
+const markerBody = "B";
+/**
+ * Marks a message that carries leading metadata.
+ */
+const markerMetadata = "M";
+/**
+ * Marks the message that ends the server stream.
+ */
+const markerServerEnd = "S";
+/**
+ * Marks the message that ends the client stream.
+ */
+const markerClientEnd = "C";
+/**
+ * Joins a marker and its payload into a WebSocket message of the same type.
+ */
+function encodeMessage({ marker, payload, }) {
+    if (typeof payload === "string") {
+        return marker + payload;
+    }
+    const data = new Uint8Array(payload.length + 1);
+    data[0] = marker.charCodeAt(0);
+    data.set(payload, 1);
+    return data;
+}
+/**
+ * Splits the data of one WebSocket message into its marker and payload.
+ */
+function decodeMessage(data) {
+    if (data.length === 0) {
+        throw protocolError("empty message carries no marker");
+    }
+    const isText = typeof data === "string";
+    const marker = isText ? data[0] : String.fromCharCode(data[0]);
+    switch (marker) {
+        case markerBody:
+            return { marker, payload: isText ? data.slice(1) : data.subarray(1) };
+        case markerMetadata:
+        case markerServerEnd:
+        case markerClientEnd:
+            if (!isText) {
+                throw protocolError(`${marker} message must be sent in a text frame`);
+            }
+            return { marker, payload: data.slice(1) };
+        default:
+            throw protocolError(`unknown marker "${marker}"`);
+    }
+}
+/**
+ * Serializes a message into the data of one WebSocket message.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function serializeMessage(message, desc, options) {
+    switch (message.type) {
+        case "metadata":
+            return encodeMessage({
+                marker: markerMetadata,
+                payload: encodeMetadata(message.value),
+            });
+        case "body":
+            try {
+                return encodeMessage({
+                    marker: markerBody,
+                    payload: options.useBinaryFormat
+                        ? to_binary_toBinary(desc, message.value, options.binaryOptions)
+                        : toJsonString(desc, message.value, options.jsonOptions),
                 });
             }
-            async function createRequestBody(input) {
-                if (method.methodKind != "server_streaming") {
-                    throw "The fetch API does not support streaming request bodies";
-                }
-                const r = await input[Symbol.asyncIterator]().next();
-                if (r.done == true) {
-                    throw "missing request message";
-                }
-                return envelope_encodeEnvelope(0, serialize(r.value));
+            catch (e) {
+                throw connect_error_ConnectError.from(e, code_Code.Internal);
             }
-            timeoutMs =
-                timeoutMs === undefined
-                    ? options.defaultTimeoutMs
-                    : timeoutMs <= 0
-                        ? undefined
-                        : timeoutMs;
-            return await runStreamingCall({
-                interceptors: options.interceptors,
-                timeoutMs,
-                signal,
-                req: {
-                    stream: true,
-                    service: method.parent,
-                    method,
-                    requestMethod: "POST",
-                    url: createMethodUrl(options.baseUrl, method),
-                    header: requestHeader(method.methodKind, useBinaryFormat, timeoutMs, header, false),
-                    contextValues: contextValues !== null && contextValues !== void 0 ? contextValues : createContextValues(),
-                    message: input,
-                },
-                next: async (req) => {
-                    var _a;
-                    const fetch = (_a = options.fetch) !== null && _a !== void 0 ? _a : globalThis.fetch;
-                    const fRes = await fetch(req.url, Object.assign(Object.assign({}, fetchOptions), { method: req.requestMethod, headers: req.header, signal: req.signal, body: await createRequestBody(req.message) }));
-                    validateResponse(method.methodKind, useBinaryFormat, fRes.status, fRes.headers);
-                    if (fRes.body === null) {
-                        throw "missing response body";
-                    }
-                    const trailer = new Headers();
-                    const res = Object.assign(Object.assign({}, req), { header: fRes.headers, trailer, message: parseResponseBody(fRes.body, trailer, fRes.headers, req.signal) });
-                    return res;
-                },
+        case "end": {
+            if (message.value === undefined) {
+                return encodeMessage({ marker: markerClientEnd, payload: "" });
+            }
+            const { metadata, error } = message.value;
+            const endStream = endStreamToJson(metadata, error, options.jsonOptions);
+            return encodeMessage({
+                marker: markerServerEnd,
+                payload: JSON.stringify(endStream),
             });
+        }
+    }
+}
+/**
+ * Deserializes one WebSocket message, from a client or from a server.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function deserializeMessage(data, desc, options) {
+    const { marker, payload } = decodeMessage(data);
+    switch (marker) {
+        case markerBody: {
+            const isBinary = typeof payload !== "string";
+            if (isBinary !== options.useBinaryFormat) {
+                throw protocolError(`B message must be sent in a ${options.useBinaryFormat ? "binary" : "text"} frame`);
+            }
+            try {
+                const value = isBinary
+                    ? from_binary_fromBinary(desc, payload, options.binaryOptions)
+                    : fromJsonString(desc, payload, getJsonOptions(options.jsonOptions));
+                return { type: "body", value };
+            }
+            catch (e) {
+                throw protocolError("B message has an invalid payload", e, code_Code.InvalidArgument);
+            }
+        }
+        case markerMetadata:
+            return { type: "metadata", value: decodeMetadata(payload) };
+        case markerServerEnd:
+            try {
+                return { type: "end", value: endStreamFromJson(payload) };
+            }
+            catch (e) {
+                throw protocolError("S message has an invalid payload", e);
+            }
+        case markerClientEnd:
+            if (payload !== "") {
+                throw protocolError("C message has a payload");
+            }
+            return { type: "end", value: undefined };
+    }
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect-web/dist/esm/async-queue.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+/**
+ * Creates a queue that buffers pushed items for a single reader.
+ *
+ * @private Internal code, does not follow semantic versioning.
+ */
+function createAsyncQueue() {
+    const items = [];
+    const done = { done: true, value: undefined };
+    let didEnd = false;
+    let wake;
+    return {
+        push(item) {
+            if (didEnd) {
+                return;
+            }
+            if (wake !== undefined) {
+                wake({ done: false, value: item });
+                wake = undefined;
+                return;
+            }
+            items.push(item);
+        },
+        end() {
+            didEnd = true;
+            wake === null || wake === void 0 ? void 0 : wake(done);
+        },
+        next() {
+            if (items.length > 0) {
+                return Promise.resolve({ done: false, value: items.shift() });
+            }
+            if (didEnd) {
+                return Promise.resolve(done);
+            }
+            return new Promise((resolve) => {
+                wake = resolve;
+            });
+        },
+    };
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect-web/dist/esm/connect-websocket.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+var __asyncValues = (undefined && undefined.__asyncValues) || function (o) {
+    if (!Symbol.asyncIterator) throw new TypeError("Symbol.asyncIterator is not defined.");
+    var m = o[Symbol.asyncIterator], i;
+    return m ? m.call(o) : (o = typeof __values === "function" ? __values(o) : o[Symbol.iterator](), i = {}, verb("next"), verb("throw"), verb("return"), i[Symbol.asyncIterator] = function () { return this; }, i);
+    function verb(n) { i[n] = o[n] && function (v) { return new Promise(function (resolve, reject) { v = o[n](v), settle(resolve, reject, v.done, v.value); }); }; }
+    function settle(resolve, reject, d, v) { Promise.resolve(v).then(function(v) { resolve({ value: v, done: d }); }, reject); }
+};
+var connect_websocket_await = (undefined && undefined.__await) || function (v) { return this instanceof connect_websocket_await ? (this.v = v, this) : new connect_websocket_await(v); }
+var connect_websocket_asyncGenerator = (undefined && undefined.__asyncGenerator) || function (thisArg, _arguments, generator) {
+    if (!Symbol.asyncIterator) throw new TypeError("Symbol.asyncIterator is not defined.");
+    var g = generator.apply(thisArg, _arguments || []), i, q = [];
+    return i = Object.create((typeof AsyncIterator === "function" ? AsyncIterator : Object).prototype), verb("next"), verb("throw"), verb("return", awaitReturn), i[Symbol.asyncIterator] = function () { return this; }, i;
+    function awaitReturn(f) { return function (v) { return Promise.resolve(v).then(f, reject); }; }
+    function verb(n, f) { if (g[n]) { i[n] = function (v) { return new Promise(function (a, b) { q.push([n, v, a, b]) > 1 || resume(n, v); }); }; if (f) i[n] = f(i[n]); } }
+    function resume(n, v) { try { step(g[n](v)); } catch (e) { settle(q[0][3], e); } }
+    function step(r) { r.value instanceof connect_websocket_await ? Promise.resolve(r.value.v).then(fulfill, reject) : settle(q[0][2], r); }
+    function fulfill(value) { resume("next", value); }
+    function reject(value) { resume("throw", value); }
+    function settle(f, v) { if (f(v), q.shift(), q.length) resume(q[0][0], q[0][1]); }
+};
+
+
+
+
+/**
+ * Runs a streaming call over WebSocket, on a new connection.
+ */
+async function webSocketStream(options, method, signal, timeoutMs, header, input, contextValues) {
+    return await runStreamingCall({
+        interceptors: options.interceptors,
+        timeoutMs,
+        signal,
+        req: {
+            stream: true,
+            service: method.parent,
+            method,
+            requestMethod: "GET",
+            url: createWebSocketUrl(options.baseUrl, method, timeoutMs),
+            header: new Headers(header),
+            contextValues: contextValues !== null && contextValues !== void 0 ? contextValues : createContextValues(),
+            message: input,
+        },
+        next: (req) => openWebSocketStream(options, method, req),
+    });
+}
+/**
+ * Creates the WebSocket URL of a call from the base URL of the transport.
+ */
+function createWebSocketUrl(baseUrl, method, timeoutMs) {
+    var _a, _b, _c;
+    // Resolve a relative base URL the same way as fetch does: against the base
+    // URL of the document, which a <base> element can change, or against the
+    // location where there is no document, for example in a worker.
+    let url;
+    try {
+        url = new URL(baseUrl || "/", (_b = (_a = globalThis.document) === null || _a === void 0 ? void 0 : _a.baseURI) !== null && _b !== void 0 ? _b : (_c = globalThis.location) === null || _c === void 0 ? void 0 : _c.href);
+    }
+    catch (_) {
+        throw new connect_error_ConnectError(`cannot resolve base URL "${baseUrl}"`, code_Code.Internal);
+    }
+    switch (url.protocol) {
+        case "http:":
+            url.protocol = "ws:";
+            break;
+        case "https:":
+            url.protocol = "wss:";
+            break;
+        default:
+            throw new connect_error_ConnectError(`base URL scheme "${url.protocol}" must be http or https`, code_Code.Internal);
+    }
+    url.pathname = createMethodUrl(url.pathname, method);
+    url.hash = "";
+    if (timeoutMs !== undefined) {
+        url.searchParams.set(queryParamTimeoutMs, `${timeoutMs}`);
+    }
+    return url.toString();
+}
+/**
+ * Runs one call on a new connection, and returns once the header is read.
+ */
+async function openWebSocketStream(options, method, req) {
+    var _a;
+    // We send the headers as they are now. An interceptor cannot change them
+    // after it called next().
+    const requestHeader = new Headers(req.header);
+    validateMetadata(requestHeader);
+    const serializationOptions = {
+        jsonOptions: options.jsonOptions,
+        binaryOptions: options.binaryOptions,
+        useBinaryFormat: (_a = options.useBinaryFormat) !== null && _a !== void 0 ? _a : false,
+    };
+    const subprotocol = serializationOptions.useBinaryFormat
+        ? subprotocolProto
+        : subprotocolJson;
+    req.signal.throwIfAborted();
+    const socket = new WebSocket(req.url, [subprotocol]);
+    socket.binaryType = "arraybuffer";
+    const messageQueue = createAsyncQueue();
+    function close(closeCode, reason) {
+        messageQueue.end();
+        // A Close frame holds at most 125 bytes:
+        //
+        // - code: 2 bytes
+        // - reason: 123 UTF-8 bytes
+        //
+        // close() throws a SyntaxError for a reason that won't fit, so we truncate it here.
+        const { read } = new TextEncoder().encodeInto(reason !== null && reason !== void 0 ? reason : "", new Uint8Array(123));
+        socket.close(closeCode, reason === null || reason === void 0 ? void 0 : reason.slice(0, read));
+    }
+    req.signal.addEventListener("abort", () => close(closeCodeNormalClosure), {
+        once: true,
+    });
+    const closed = new Promise((resolve) => {
+        socket.addEventListener("close", (event) => {
+            messageQueue.end();
+            resolve(event.code);
+        });
+    });
+    // Once the connection has failed, the close event that follows is the
+    // outcome of the call. A runtime must not deliver a message after that, but
+    // Node.js 22 does, if it has one buffered: we ignore it.
+    let failed = false;
+    socket.addEventListener("error", () => {
+        failed = true;
+        messageQueue.end();
+    });
+    // After the S message of the server, we must not send anything but a Close
+    // frame: see the Connect protocol, "Message Ordering and Cardinality".
+    let serverEnded = false;
+    socket.addEventListener("message", (event) => {
+        if (failed) {
+            return;
+        }
+        // "S" is the marker of the S message, which is always a text frame. See
+        // deserializeMessage().
+        serverEnded || (serverEnded = typeof event.data === "string" && event.data[0] === "S");
+        // TODO: Limit the queue, since WebSocket cannot pause for backpressure.
+        messageQueue.push(typeof event.data === "string"
+            ? event.data
+            : new Uint8Array(event.data));
+    });
+    await new Promise((resolve, reject) => {
+        socket.addEventListener("open", () => resolve());
+        req.signal.addEventListener("abort", () => reject(getAbortSignalReason(req.signal)), {
+            once: true,
+        });
+        void closed.then(() => reject(new connect_error_ConnectError("WebSocket connection failed: check that the server supports WebSocket for Connect and allows this origin", code_Code.Unavailable)));
+    });
+    if (socket.protocol !== subprotocol) {
+        const error = protocolError(`unexpected subprotocol "${socket.protocol}"`);
+        close(closeCodeConnectClientError, error.rawMessage);
+        throw error;
+    }
+    let sendError;
+    function send(message) {
+        if (!req.signal.aborted && !serverEnded) {
+            socket.send(serializeMessage(message, method.input, serializationOptions));
+        }
+    }
+    async function sendMessages() {
+        var _a, e_1, _b, _c;
+        try {
+            send({ type: "metadata", value: requestHeader });
+            try {
+                for (var _d = true, _e = __asyncValues(req.message), _f; _f = await _e.next(), _a = _f.done, !_a; _d = true) {
+                    _c = _f.value;
+                    _d = false;
+                    const message = _c;
+                    // TODO: Wait while socket.bufferedAmount is high, for backpressure.
+                    send({ type: "body", value: message });
+                }
+            }
+            catch (e_1_1) { e_1 = { error: e_1_1 }; }
+            finally {
+                try {
+                    if (!_d && !_a && (_b = _e.return)) await _b.call(_e);
+                }
+                finally { if (e_1) throw e_1.error; }
+            }
+            send({ type: "end", value: undefined });
+        }
+        catch (e) {
+            if (serverEnded) {
+                // The outcome of the call is the one of the server. The connection
+                // closes when the S message is read.
+                return;
+            }
+            sendError = connect_error_ConnectError.from(e);
+            close(closeCodeConnectClientError, sendError.rawMessage);
+        }
+    }
+    void sendMessages();
+    const trailer = new Headers();
+    async function read() {
+        try {
+            const result = await messageQueue.next();
+            if (result.done !== true) {
+                return deserializeMessage(result.value, method.output, serializationOptions);
+            }
+        }
+        catch (e) {
+            const error = connect_error_ConnectError.from(e);
+            close(closeCodeConnectClientError, error.rawMessage);
+            throw error;
+        }
+        if (req.signal.aborted) {
+            throw connect_error_ConnectError.from(getAbortSignalReason(req.signal), code_Code.Canceled);
+        }
+        throw sendError !== null && sendError !== void 0 ? sendError : errorFromCloseCode(await closed);
+    }
+    const message = await read();
+    if (message.type !== "metadata") {
+        const error = protocolError("first message is not metadata");
+        close(closeCodeConnectClientError, error.rawMessage);
+        throw error;
+    }
+    const header = message.value;
+    function readBodies() {
+        return connect_websocket_asyncGenerator(this, arguments, function* readBodies_1() {
+            let message = yield connect_websocket_await(read());
+            let count = 0;
+            while (message.type === "body") {
+                // A second B on a client-streaming RPC fails the call at once: see the
+                // Connect protocol, "Message Ordering and Cardinality".
+                if (method.methodKind === "client_streaming" && ++count > 1) {
+                    const error = protocolError("received extra messages for client streaming method", undefined, code_Code.Unimplemented);
+                    close(closeCodeConnectClientError, error.rawMessage);
+                    throw error;
+                }
+                yield yield connect_websocket_await(message.value);
+                message = yield connect_websocket_await(read());
+            }
+            // deserializeMessage() also parses the messages of a client: an end
+            // without a value is a C message, which a server must not send.
+            if (message.type !== "end" || message.value === undefined) {
+                const error = protocolError(`unexpected ${message.type === "metadata" ? "M" : "C"} message`);
+                close(closeCodeConnectClientError, error.rawMessage);
+                throw error;
+            }
+            close(closeCodeNormalClosure);
+            const { error, metadata } = message.value;
+            if (error !== undefined) {
+                header.forEach((value, key) => {
+                    error.metadata.append(key, value);
+                });
+                throw error;
+            }
+            metadata.forEach((value, key) => {
+                trailer.append(key, value);
+            });
+        });
+    }
+    return Object.assign(Object.assign({}, req), { header, trailer, message: readBodies() });
+}
+/**
+ * Creates the error for a connection that closed before the end message.
+ * This is always an error, also for close code 1000: see the Connect
+ * protocol, "Connection Closure".
+ */
+function errorFromCloseCode(closeCode) {
+    let code;
+    switch (closeCode) {
+        case closeCodeMessageTooBig:
+            code = code_Code.ResourceExhausted;
+            break;
+        case closeCodeInvalidFramePayloadData:
+            code = code_Code.Internal;
+            break;
+        default:
+            code = code_Code.Unavailable;
+    }
+    return new connect_error_ConnectError(`connection closed with code ${closeCode} before the end of the stream`, code);
+}
+
+;// CONCATENATED MODULE: ./node_modules/@connectrpc/connect-web/dist/esm/connect-transport.js
+// Copyright 2021-2026 The Connect Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+
+/**
+ * Create a Transport for the Connect protocol, which makes all RPC types
+ * available to web browsers. Unary and server-streaming RPCs run over HTTP
+ * with the fetch API. Client- and bidi-streaming RPCs run over WebSocket,
+ * with one connection per call.
+ *
+ * Client- and bidi-streaming RPCs need a server with WebSocket support. To
+ * send a request header with them, add its name to the server's allow list
+ * first. If your site is served from another origin than your API, add the
+ * origin of your site to the server's allowed origins: CORS does not cover
+ * WebSocket.
+ */
+function createConnectTransport(options) {
+    return {
+        async unary(method, signal, timeoutMs, header, message, contextValues) {
+            return await fetchUnary(options, method, signal, resolveTimeoutMs(timeoutMs, options.defaultTimeoutMs), header, message, contextValues);
+        },
+        async stream(method, signal, timeoutMs, header, input, contextValues) {
+            if (method.methodKind === "server_streaming") {
+                return await fetchStream(options, method, signal, resolveTimeoutMs(timeoutMs, options.defaultTimeoutMs), header, input, contextValues);
+            }
+            return await webSocketStream(options, method, signal, resolveTimeoutMs(timeoutMs, options.defaultTimeoutMs), header, input, contextValues);
         },
     };
 }
@@ -58004,7 +58899,7 @@ function makeAnyClient(service, createMethod) {
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-var __asyncValues = (undefined && undefined.__asyncValues) || function (o) {
+var async_iterable_asyncValues = (undefined && undefined.__asyncValues) || function (o) {
     if (!Symbol.asyncIterator) throw new TypeError("Symbol.asyncIterator is not defined.");
     var m = o[Symbol.asyncIterator], i;
     return m ? m.call(o) : (o = typeof __values === "function" ? __values(o) : o[Symbol.iterator](), i = {}, verb("next"), verb("throw"), verb("return"), i[Symbol.asyncIterator] = function () { return this; }, i);
@@ -58069,7 +58964,7 @@ function sinkAll() {
         var _a, e_1, _b, _c;
         const all = [];
         try {
-            for (var _d = true, iterable_1 = __asyncValues(iterable), iterable_1_1; iterable_1_1 = await iterable_1.next(), _a = iterable_1_1.done, !_a; _d = true) {
+            for (var _d = true, iterable_1 = async_iterable_asyncValues(iterable), iterable_1_1; iterable_1_1 = await iterable_1.next(), _a = iterable_1_1.done, !_a; _d = true) {
                 _c = iterable_1_1.value;
                 _d = false;
                 const chunk = _c;
@@ -58245,7 +59140,7 @@ function transformAppend(provide) {
         return async_iterable_asyncGenerator(this, arguments, function* () {
             var _a, e_2, _b, _c;
             try {
-                for (var _d = true, iterable_2 = __asyncValues(iterable), iterable_2_1; iterable_2_1 = yield async_iterable_await(iterable_2.next()), _a = iterable_2_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_2 = async_iterable_asyncValues(iterable), iterable_2_1; iterable_2_1 = yield async_iterable_await(iterable_2.next()), _a = iterable_2_1.done, !_a; _d = true) {
                     _c = iterable_2_1.value;
                     _d = false;
                     const chunk = _c;
@@ -58283,7 +59178,7 @@ function transformPrepend(provide) {
                 yield yield async_iterable_await(prepend);
             }
             try {
-                for (var _d = true, iterable_3 = __asyncValues(iterable), iterable_3_1; iterable_3_1 = yield async_iterable_await(iterable_3.next()), _a = iterable_3_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_3 = async_iterable_asyncValues(iterable), iterable_3_1; iterable_3_1 = yield async_iterable_await(iterable_3.next()), _a = iterable_3_1.done, !_a; _d = true) {
                     _c = iterable_3_1.value;
                     _d = false;
                     const chunk = _c;
@@ -58327,7 +59222,7 @@ function transformSerializeEnvelope(serialization, endStreamFlag, endSerializati
             return async_iterable_asyncGenerator(this, arguments, function* () {
                 var _a, e_4, _b, _c;
                 try {
-                    for (var _d = true, iterable_4 = __asyncValues(iterable), iterable_4_1; iterable_4_1 = yield async_iterable_await(iterable_4.next()), _a = iterable_4_1.done, !_a; _d = true) {
+                    for (var _d = true, iterable_4 = async_iterable_asyncValues(iterable), iterable_4_1; iterable_4_1 = yield async_iterable_await(iterable_4.next()), _a = iterable_4_1.done, !_a; _d = true) {
                         _c = iterable_4_1.value;
                         _d = false;
                         const chunk = _c;
@@ -58349,7 +59244,7 @@ function transformSerializeEnvelope(serialization, endStreamFlag, endSerializati
         return async_iterable_asyncGenerator(this, arguments, function* () {
             var _a, e_5, _b, _c;
             try {
-                for (var _d = true, iterable_5 = __asyncValues(iterable), iterable_5_1; iterable_5_1 = yield async_iterable_await(iterable_5.next()), _a = iterable_5_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_5 = async_iterable_asyncValues(iterable), iterable_5_1; iterable_5_1 = yield async_iterable_await(iterable_5.next()), _a = iterable_5_1.done, !_a; _d = true) {
                     _c = iterable_5_1.value;
                     _d = false;
                     const chunk = _c;
@@ -58382,7 +59277,7 @@ function transformParseEnvelope(serialization, endStreamFlag, endSerialization) 
             return async_iterable_asyncGenerator(this, arguments, function* () {
                 var _a, e_6, _b, _c;
                 try {
-                    for (var _d = true, iterable_6 = __asyncValues(iterable), iterable_6_1; iterable_6_1 = yield async_iterable_await(iterable_6.next()), _a = iterable_6_1.done, !_a; _d = true) {
+                    for (var _d = true, iterable_6 = async_iterable_asyncValues(iterable), iterable_6_1; iterable_6_1 = yield async_iterable_await(iterable_6.next()), _a = iterable_6_1.done, !_a; _d = true) {
                         _c = iterable_6_1.value;
                         _d = false;
                         const { flags, data } = _c;
@@ -58409,7 +59304,7 @@ function transformParseEnvelope(serialization, endStreamFlag, endSerialization) 
         return async_iterable_asyncGenerator(this, arguments, function* () {
             var _a, e_7, _b, _c;
             try {
-                for (var _d = true, iterable_7 = __asyncValues(iterable), iterable_7_1; iterable_7_1 = yield async_iterable_await(iterable_7.next()), _a = iterable_7_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_7 = async_iterable_asyncValues(iterable), iterable_7_1; iterable_7_1 = yield async_iterable_await(iterable_7.next()), _a = iterable_7_1.done, !_a; _d = true) {
                     _c = iterable_7_1.value;
                     _d = false;
                     const { flags, data } = _c;
@@ -58445,7 +59340,7 @@ function transformCompressEnvelope(compression, compressMinBytes) {
         return async_iterable_asyncGenerator(this, arguments, function* () {
             var _a, e_8, _b, _c;
             try {
-                for (var _d = true, iterable_8 = __asyncValues(iterable), iterable_8_1; iterable_8_1 = yield async_iterable_await(iterable_8.next()), _a = iterable_8_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_8 = async_iterable_asyncValues(iterable), iterable_8_1; iterable_8_1 = yield async_iterable_await(iterable_8.next()), _a = iterable_8_1.done, !_a; _d = true) {
                     _c = iterable_8_1.value;
                     _d = false;
                     const env = _c;
@@ -58476,7 +59371,7 @@ function transformDecompressEnvelope(compression, readMaxBytes) {
         return async_iterable_asyncGenerator(this, arguments, function* () {
             var _a, e_9, _b, _c;
             try {
-                for (var _d = true, iterable_9 = __asyncValues(iterable), iterable_9_1; iterable_9_1 = yield async_iterable_await(iterable_9.next()), _a = iterable_9_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_9 = async_iterable_asyncValues(iterable), iterable_9_1; iterable_9_1 = yield async_iterable_await(iterable_9.next()), _a = iterable_9_1.done, !_a; _d = true) {
                     _c = iterable_9_1.value;
                     _d = false;
                     const env = _c;
@@ -58504,7 +59399,7 @@ function transformJoinEnvelopes() {
         return async_iterable_asyncGenerator(this, arguments, function* () {
             var _a, e_10, _b, _c;
             try {
-                for (var _d = true, iterable_10 = __asyncValues(iterable), iterable_10_1; iterable_10_1 = yield async_iterable_await(iterable_10.next()), _a = iterable_10_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_10 = async_iterable_asyncValues(iterable), iterable_10_1; iterable_10_1 = yield async_iterable_await(iterable_10.next()), _a = iterable_10_1.done, !_a; _d = true) {
                     _c = iterable_10_1.value;
                     _d = false;
                     const { flags, data } = _c;
@@ -58538,7 +59433,7 @@ function transformSplitEnvelope(readMaxBytes) {
             var _a, e_11, _b, _c;
             const buffer = createEnvelopeDecoder(readMaxBytes);
             try {
-                for (var _d = true, iterable_11 = __asyncValues(iterable), iterable_11_1; iterable_11_1 = yield async_iterable_await(iterable_11.next()), _a = iterable_11_1.done, !_a; _d = true) {
+                for (var _d = true, iterable_11 = async_iterable_asyncValues(iterable), iterable_11_1; iterable_11_1 = yield async_iterable_await(iterable_11.next()), _a = iterable_11_1.done, !_a; _d = true) {
                     _c = iterable_11_1.value;
                     _d = false;
                     const chunk = _c;
@@ -58555,7 +59450,7 @@ function transformSplitEnvelope(readMaxBytes) {
                 finally { if (e_11) throw e_11.error; }
             }
             if (buffer.byteLength > 0) {
-                throw new ConnectError("protocol error: incomplete envelope", Code.InvalidArgument);
+                throw new ConnectError("protocol error: incomplete envelope", Code.Internal);
             }
         });
     };
@@ -58581,7 +59476,7 @@ async function readAllBytes(iterable, readMaxBytes, lengthHint) {
         const buffer = new Uint8Array(hint);
         let offset = 0;
         try {
-            for (var _g = true, iterable_12 = __asyncValues(iterable), iterable_12_1; iterable_12_1 = await iterable_12.next(), _a = iterable_12_1.done, !_a; _g = true) {
+            for (var _g = true, iterable_12 = async_iterable_asyncValues(iterable), iterable_12_1; iterable_12_1 = await iterable_12.next(), _a = iterable_12_1.done, !_a; _g = true) {
                 _c = iterable_12_1.value;
                 _g = false;
                 const chunk = _c;
@@ -58607,7 +59502,7 @@ async function readAllBytes(iterable, readMaxBytes, lengthHint) {
     const chunks = [];
     let count = 0;
     try {
-        for (var _h = true, iterable_13 = __asyncValues(iterable), iterable_13_1; iterable_13_1 = await iterable_13.next(), _d = iterable_13_1.done, !_d; _h = true) {
+        for (var _h = true, iterable_13 = async_iterable_asyncValues(iterable), iterable_13_1; iterable_13_1 = await iterable_13.next(), _d = iterable_13_1.done, !_d; _h = true) {
             _f = iterable_13_1.value;
             _h = false;
             const chunk = _f;
@@ -58879,7 +59774,7 @@ function createWritableIterable() {
  */
 function createAsyncIterable(items) {
     return async_iterable_asyncGenerator(this, arguments, function* createAsyncIterable_1() {
-        yield async_iterable_await(yield* __asyncDelegator(__asyncValues(items)));
+        yield async_iterable_await(yield* __asyncDelegator(async_iterable_asyncValues(items)));
     });
 }
 
@@ -58996,7 +59891,7 @@ function createBiDiStreamingFn(transport, method) {
     return (request, options) => handleStreamResponse(transport.stream(method, options === null || options === void 0 ? void 0 : options.signal, options === null || options === void 0 ? void 0 : options.timeoutMs, options === null || options === void 0 ? void 0 : options.headers, request, options === null || options === void 0 ? void 0 : options.contextValues), options);
 }
 function handleStreamResponse(stream, options) {
-    const it = (function () {
+    return (function () {
         return promise_client_asyncGenerator(this, arguments, function* () {
             var _a, _b;
             const response = yield promise_client_await(stream);
@@ -59004,13 +59899,7 @@ function handleStreamResponse(stream, options) {
             yield promise_client_await(yield* promise_client_asyncDelegator(promise_client_asyncValues(response.message)));
             (_b = options === null || options === void 0 ? void 0 : options.onTrailer) === null || _b === void 0 ? void 0 : _b.call(options, response.trailer);
         });
-    })()[Symbol.asyncIterator]();
-    // Create a new iterable to omit throw/return.
-    return {
-        [Symbol.asyncIterator]: () => ({
-            next: () => it.next(),
-        }),
-    };
+    })();
 }
 
 ;// CONCATENATED MODULE: ./node_modules/@bufbuild/protobuf/dist/esm/codegenv1/service.js
@@ -118159,7 +119048,7 @@ async function archive(inputs, moduleNames) {
         });
         const client = createClient(LabelService, transport);
         for (const label of inputs.archive_labels) {
-            const labelRef = create_create(LabelRefSchema, {
+            const labelRef = create(LabelRefSchema, {
                 value: {
                     case: "name",
                     value: {
