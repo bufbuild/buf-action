@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # connect-web requires the exact same version of connect.
+      connectrpc:
+        patterns:
+          - "@connectrpc/*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
